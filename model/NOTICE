@@ -1,0 +1,7 @@
+TensorFlow COCO-SSD Lite (SSDLite MobileNet v2)
+Upstream: https://github.com/tensorflow/tfjs-models/tree/master/coco-ssd
+Model: https://www.kaggle.com/models/tensorflow/ssdlite-mobilenet-v2/tfJs/default/1
+Copyright Google LLC. Licensed under the Apache License, Version 2.0.
+
+Paste repacks the weights as a single file and quantizes large float32
+tensors to 8 bits per value. The model graph and class labels are unchanged.
