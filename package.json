@@ -1,11 +1,16 @@
 {
-  "name": "paste-desk",
+  "name": "paste-mac",
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "bash build.sh"
+    "build": "bash build.sh",
+    "test": "node --test dates.test.mjs geometry.test.mjs naming.test.mjs"
   },
   "dependencies": {
+    "@tensorflow-models/coco-ssd": "2.2.3",
+    "@tensorflow/tfjs-backend-cpu": "4.22.0",
+    "@tensorflow/tfjs-converter": "4.22.0",
+    "@tensorflow/tfjs-core": "4.22.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "react-native-web": "0.21.2"

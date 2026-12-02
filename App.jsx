@@ -1,33 +1,30 @@
-import React, {memo, useEffect, useRef, useState} from 'react';
+import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Pressable, Text, View} from 'react-native';
+import {gridSpacing, moveImage, resizeImage} from './geometry.mjs';
+import {detectName} from './detector-client.mjs';
+import {dateRange, matchesPasteDate, nextLocalMidnight} from './dates.mjs';
 import './style.css';
 
-const defaultBoard = {camera: {x: 0, y: 0, zoom: 1}, images: []};
+const defaultBoard = {camera: {x: 0, y: 0, zoom: 1}, images: [], snapping: true};
+const resizeEdges = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+const imageGeometry = ({x, y, width, height}) => ({x, y, width, height});
 const clampZoom = value => Math.min(8, Math.max(0.08, value));
-const send = (type, board) => window.webkit.messageHandlers.board.postMessage({type, board});
+const send = (type, value) => window.webkit.messageHandlers.board.postMessage({type, value});
 
-function Tool({label, children, onPress, variant = '', disabled = false}) {
+function Tool({label, children, onPress, toggled}) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      title={label}
-      disabled={disabled}
       onPress={onPress}
+      aria-pressed={toggled}
       style={({hovered, pressed}) => ({
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-        height: 32, minWidth: 32, paddingHorizontal: variant === 'paste' ? 11 : 8,
-        gap: 8, borderRadius: 7, cursor: disabled ? 'default' : 'pointer',
-        opacity: disabled ? 0.35 : pressed ? 0.72 : 1,
-        backgroundColor: variant === 'paste' ? (hovered ? '#25483e' : '#173a31')
-          : hovered && !disabled ? '#e5e9e2' : 'transparent',
+        alignItems: 'center', justifyContent: 'center', height: 27, minWidth: 27,
+        paddingHorizontal: 6, borderRadius: 4, cursor: 'pointer',
+        backgroundColor: pressed ? 'var(--pressed)' : hovered ? 'var(--hover)' : 'transparent',
       })}>
-      <Text style={{color: variant === 'paste' ? '#fff' : '#27332d',
-        fontSize: variant === 'symbol' ? 18 : 12, fontWeight: '600'}}>
-        {children}
-      </Text>
-      {variant === 'paste' && <Text style={{color: '#c9dbd1', fontSize: 11}}>⌘V</Text>}
+      <Text style={{color: toggled ? 'var(--accent)' : 'var(--text)', fontSize: 12}}>{children}</Text>
     </Pressable>
   );
 }
@@ -40,6 +37,8 @@ const Tiles = memo(function Tiles({images, selected, select}) {
       className={selected === image.id ? 'tile selected' : 'tile'}
       style={{left: image.x, top: image.y, width: image.width, height: image.height}}>
       <img src={'/image/' + image.id} alt="" draggable="false" decoding="async" loading={selected === image.id ? 'eager' : 'lazy'} />
+      {resizeEdges.map(edge => <span key={edge} className="resize-handle" data-resize={edge}
+        aria-hidden="true" />)}
     </div>
   ));
 });
@@ -48,16 +47,27 @@ function App() {
   const [board, setBoard] = useState(defaultBoard);
   const [ready, setReady] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [dateMode, setDateMode] = useState('all');
+  const [fromDate, setFromDate] = useState('');
+  const [throughDate, setThroughDate] = useState('');
+  const [clock, setClock] = useState(Date.now);
+  const range = useMemo(() => dateRange(dateMode, fromDate, throughDate, clock),
+    [dateMode, fromDate, throughDate, clock]);
+  const visibleImages = useMemo(() =>
+    range === null ? board.images : board.images.filter(image => matchesPasteDate(image, range)),
+  [board.images, range]);
   const [grabbing, setGrabbing] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
+  const [guides, setGuides] = useState(null);
   const [notice, setNotice] = useState('');
+  const [pendingNames, setPendingNames] = useState(() => new Set());
   const viewport = useRef(null);
   const current = useRef(defaultBoard);
   const drag = useRef(null);
   const pinch = useRef(null);
   const saveTimer = useRef(null);
   const noticeTimer = useRef(null);
-  const undo = useRef(null);
+  const history = useRef([]);
   const focusIsOnControl = () => document.activeElement?.getAttribute('role') === 'button'
     && !document.activeElement?.hasAttribute('data-image-id');
 
@@ -71,12 +81,37 @@ function App() {
     send('save', current.current);
   }
 
+  function scheduleSave() {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(save, 160);
+  }
+
   function changeCamera(camera, persist = true) {
     update({...current.current, camera});
-    if (persist) {
-      clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(save, 160);
-    }
+    if (persist) scheduleSave();
+  }
+
+  function renameImage(id, name, automatic = false) {
+    const {images} = current.current;
+    const image = images.find(item => item.id === id);
+    if (!image || (automatic && image.name !== undefined)) return;
+    update({...current.current, images: images.map(item => item.id === id ? {...item, name} : item)});
+    if (automatic) save();
+    else scheduleSave();
+  }
+
+  function exportImage() {
+    const image = current.current.images.find(item => item.id === selected);
+    if (image && matchesPasteDate(image, range)) send('export', {id: image.id, name: image.name ?? ''});
+  }
+
+  function toggleSnap() {
+    update({...current.current, snapping: current.current.snapping === false});
+    save();
+  }
+
+  function remember(edit) {
+    history.current = [...history.current.slice(-49), edit];
   }
 
   function show(message) {
@@ -95,10 +130,10 @@ function App() {
   }
 
   function fit() {
-    const {images} = current.current;
+    const images = visibleImages;
     const {clientWidth: width, clientHeight: height} = viewport.current;
     if (!images.length) {
-      changeCamera({...defaultBoard.camera});
+      if (range === null) changeCamera({...defaultBoard.camera});
       return;
     }
     const bounds = images.reduce((box, item) => ({
@@ -125,23 +160,40 @@ function App() {
     // Keep an edge of recent images exposed when several are pasted in place.
     const step = Math.min(26 / camera.zoom, width / 5, height / 5);
     for (let attempt = 0; attempt < 8; attempt++) {
-      const overlaps = images.some(item => Math.abs(item.x - x) < step / 2
+      const overlaps = visibleImages.some(item => Math.abs(item.x - x) < step / 2
         && Math.abs(item.y - y) < step / 2);
       if (!overlaps) break;
       x += step;
       y += step;
     }
     update({...current.current, images: [...images, {...image, width, height, x, y}]});
-    setSelected(image.id);
-    viewport.current.focus({preventScroll: true});
+    remember({type: 'paste', id: image.id});
+    if (matchesPasteDate(image, range)) {
+      setSelected(image.id);
+      viewport.current.focus({preventScroll: true});
+    } else {
+      show('Image pasted outside the selected dates.');
+    }
     save();
+    setPendingNames(ids => new Set([...ids, image.id]));
+    detectName(image.id).then(name => {
+      renameImage(image.id, name, true);
+    }).catch(error => {
+      console.warn('Automatic image naming:', error.message);
+    }).finally(() => {
+      setPendingNames(ids => {
+        const next = new Set(ids);
+        next.delete(image.id);
+        return next;
+      });
+    });
   }
 
   function removeImage() {
     const {images} = current.current;
     const index = images.findIndex(image => image.id === selected);
     if (index < 0) return;
-    undo.current = {image: images[index], index};
+    remember({type: 'remove', image: images[index], index});
     update({...current.current, images: images.filter(image => image.id !== selected)});
     setSelected(null);
     viewport.current.focus({preventScroll: true});
@@ -149,16 +201,31 @@ function App() {
     show('Image removed · ⌘Z to undo');
   }
 
-  function undoRemoval() {
-    if (!undo.current) return;
-    const {image, index} = undo.current;
-    undo.current = null;
-    const images = current.current.images.slice();
-    images.splice(index, 0, image);
-    update({...current.current, images});
-    setSelected(image.id);
+  function undoEdit() {
+    if (drag.current) return;
+    const edit = history.current.pop();
+    if (!edit) return;
+    const {images} = current.current;
+    let next;
+    switch (edit.type) {
+      case 'paste':
+        next = images.filter(image => image.id !== edit.id);
+        setSelected(id => id === edit.id ? null : id);
+        break;
+      case 'remove':
+        next = images.slice();
+        next.splice(edit.index, 0, edit.image);
+        if (matchesPasteDate(edit.image, range)) setSelected(edit.image.id);
+        break;
+      case 'geometry':
+        next = images.map(image => image.id === edit.id ? {...image, ...edit.geometry} : image);
+        break;
+      default:
+        return;
+    }
+    update({...current.current, images: next});
     save();
-    show('Image restored');
+    show('Edit undone');
   }
 
   const handlers = useRef({});
@@ -174,7 +241,7 @@ function App() {
     'zoom-in'() { zoomTo(current.current.camera.zoom * 1.25); },
     'zoom-out'() { zoomTo(current.current.camera.zoom / 1.25); },
     'zoom-reset'() { zoomTo(1); },
-    fit, undo: undoRemoval,
+    fit, undo: undoEdit, 'remove-image': removeImage, 'export-image': exportImage,
     snapshot() { return current.current; },
   };
 
@@ -226,7 +293,12 @@ function App() {
 
   useEffect(() => {
     const down = event => {
-      if (!ready) return;
+      if (!ready || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        handlers.current.undo();
+        return;
+      }
       if (event.code === 'Space' && !focusIsOnControl()) {
         event.preventDefault();
         setSpaceHeld(true);
@@ -249,6 +321,21 @@ function App() {
     };
   }, [ready, selected]);
 
+  useEffect(() => {
+    if (dateMode === 'all' || dateMode === 'custom') return;
+    const refresh = () => setClock(Date.now());
+    const timer = setTimeout(refresh, Math.max(100, nextLocalMidnight(clock) - Date.now() + 100));
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [dateMode, clock]);
+
+  useEffect(() => {
+    if (selected && !visibleImages.some(image => image.id === selected)) setSelected(null);
+  }, [selected, visibleImages]);
+
   function pointerDown(event) {
     if (!ready || drag.current || (event.button !== 0 && event.button !== 1)) return;
     const id = !spaceHeld && event.button === 0 && event.target.closest('[data-image-id]')?.dataset.imageId;
@@ -256,8 +343,9 @@ function App() {
     const {camera} = current.current;
     if (image) setSelected(image.id);
     else if (!spaceHeld && event.button === 0) setSelected(null);
-    drag.current = {id: event.pointerId, image, camera, x: event.clientX, y: event.clientY};
-    setGrabbing(true);
+    const resizing = image && event.target.closest('[data-resize]')?.dataset.resize;
+    drag.current = {id: event.pointerId, image, resizing, camera, x: event.clientX, y: event.clientY};
+    setGrabbing(resizing ? 'resize-' + resizing : 'grabbing');
     event.preventDefault();
     event.currentTarget.focus({preventScroll: true});
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -271,10 +359,14 @@ function App() {
     if (!action.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     action.moved = true;
     if (action.image) {
-      const {id, x, y} = action.image;
-      const images = current.current.images.map(item => item.id === id
-        ? {...item, x: x + dx / action.camera.zoom, y: y + dy / action.camera.zoom} : item);
-      update({...current.current, images});
+      const {images, snapping} = current.current;
+      const {zoom} = action.camera;
+      const transform = action.resizing ? resizeImage : moveImage;
+      const result = transform(action.image, dx / zoom, dy / zoom, visibleImages, zoom,
+        snapping !== false && !event.altKey, action.resizing);
+      setGuides(result.guides ?? null);
+      update({...current.current, images: images.map(item => item.id === result.box.id
+        ? {...item, ...imageGeometry(result.box)} : item)});
     } else {
       changeCamera({...action.camera, x: action.camera.x + dx, y: action.camera.y + dy}, false);
     }
@@ -282,61 +374,86 @@ function App() {
 
   function pointerEnd(event) {
     if (drag.current?.id !== event.pointerId) return;
-    const {moved} = drag.current;
+    const {moved, image} = drag.current;
+    if (moved && image) {
+      const currentImage = current.current.images.find(item => item.id === image.id);
+      const geometry = imageGeometry(image);
+      if (currentImage && Object.keys(geometry).some(key => geometry[key] !== currentImage[key])) {
+        remember({type: 'geometry', id: image.id, geometry});
+      }
+    }
     drag.current = null;
     setGrabbing(false);
+    setGuides(null);
     if (moved) save();
   }
 
   const {camera, images} = board;
-  const dotStep = 24 * camera.zoom * 2 ** Math.max(0, Math.ceil(Math.log2(0.54 / camera.zoom)));
+  const selectedImage = visibleImages.find(image => image.id === selected);
+  const grid = gridSpacing(camera.zoom);
   return (
     <View style={{flex: 1, overflow: 'hidden'}}>
-      <View style={{height: 54, flexShrink: 0, paddingHorizontal: 18, flexDirection: 'row',
-        alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#f8faf6',
-        borderBottomWidth: 1, borderBottomColor: '#dce4db'}}>
-        <View style={{flexDirection: 'row', alignItems: 'center', gap: 9}}>
-          <span className="brand-icon" aria-hidden="true"><i /></span>
-          <Text style={{fontWeight: '650', fontSize: 15, color: '#1e3127'}}>Paste Desk</Text>
-        </View>
-        <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-          {selected && <Tool label="Remove selected image" onPress={removeImage}>Remove</Tool>}
-          <Tool label="Paste screenshot (Command V)" variant="paste"
-            disabled={!ready} onPress={() => send('paste')}>Paste image</Tool>
-        </View>
-      </View>
-      <main className={grabbing ? 'board grabbing' : spaceHeld ? 'board hand' : 'board'}
+      <main className={'board ' + (grabbing || (spaceHeld ? 'hand' : ''))}
         ref={viewport} tabIndex={0} aria-label="Screenshot board"
+        style={{backgroundSize: `${grid}px ${grid}px`,
+          backgroundPosition: `${camera.x % grid}px ${camera.y % grid}px`}}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
-        onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}
-        style={{backgroundSize: dotStep + 'px ' + dotStep + 'px',
-          backgroundPosition: (camera.x % dotStep) + 'px ' + (camera.y % dotStep) + 'px'}}>
+        onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}>
         <div className="world" style={{transform: 'translate(' + camera.x + 'px,' + camera.y
-          + 'px) scale(' + camera.zoom + ')', '--outline-width': 2 / camera.zoom + 'px'}}>
-          <Tiles images={images} selected={selected} select={setSelected} />
+          + 'px) scale(' + camera.zoom + ')', '--outline-width': 2 / camera.zoom + 'px', '--handle-size': 14 / camera.zoom + 'px'}}>
+          <Tiles images={visibleImages} selected={selected} select={setSelected} />
         </div>
-        {ready && images.length === 0 && <div className="empty">
-          <div className="empty-icon" aria-hidden="true"><span>+</span></div>
-          <Text accessibilityRole="header" style={{color: '#21372c', fontSize: 25,
-            fontWeight: '650', letterSpacing: -0.5}}>Paste a screenshot</Text>
-          <Text style={{color: '#52665a', fontSize: 13, marginTop: 8}}>
-            Copy any image, then press <kbd>⌘ V</kbd> here.
-          </Text>
-        </div>}
+        {guides?.x !== undefined && <div className="snap-guide vertical" style={{left: camera.x + guides.x * camera.zoom}} />}
+        {guides?.y !== undefined && <div className="snap-guide horizontal" style={{top: camera.y + guides.y * camera.zoom}} />}
+        {ready && visibleImages.length === 0 && (
+          <div className="empty">
+            {range === null ? <>Press <kbd>⌘V</kbd> to paste an image</>
+              : range === undefined ? 'Choose a valid date range' : 'No images in this date range'}
+          </div>
+        )}
       </main>
+      {dateMode === 'custom' && (
+        <div className="date-range">
+          <label>From <input type="date" aria-label="From date" value={fromDate}
+            onChange={event => setFromDate(event.target.value)} /></label>
+          <label>Through <input type="date" aria-label="Through date" value={throughDate}
+            onChange={event => setThroughDate(event.target.value)} /></label>
+          {range === undefined && <span role="alert">From must be on or before Through.</span>}
+        </div>
+      )}
       <footer>
-        <span className="board-status" role="status">{notice || (ready
-          ? images.length + (images.length === 1 ? ' image' : ' images') : 'Opening board…')}</span>
-        <span className="board-hint">Drag the background to pan · Pinch to zoom</span>
-        <View style={{flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: 'auto'}}>
-          <Tool label="Zoom out" variant="symbol" onPress={() => handlers.current['zoom-out']()}>−</Tool>
+        <div className="image-info">
+          {selectedImage && <>
+            <input className="image-name" aria-label="Image filename" maxLength={96}
+              value={selectedImage.name ?? ''}
+              placeholder={pendingNames.has(selectedImage.id) ? 'Naming…' : 'image'}
+              onChange={event => renameImage(selectedImage.id, event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur(); }} />
+            <code className="image-id" title={selected}>{selected}</code>
+            <Tool label="Copy image UUID" onPress={() => send('copy-id', selected)}>{notice === 'ID copied' ? 'Copied' : 'Copy ID'}</Tool>
+          </>}
+          {!selectedImage && <span role="status">{notice || (range && visibleImages.length + ' of ' + images.length + ' images')}</span>}
+          {selected && notice && <span className={notice === 'ID copied' ? 'sr-only' : 'notice'} role="status">{notice}</span>}
+        </div>
+        <div className="zoom">
+          <select className="date-filter" aria-label="Filter by paste date" value={dateMode}
+            onChange={event => { setClock(Date.now()); setDateMode(event.target.value); setNotice(''); }}>
+            <option value="all">All dates</option>
+            <option value="today">Today</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="last7">Last 7 days</option>
+            <option value="month">This month</option>
+            <option value="custom">Custom dates</option>
+          </select>
+          {selectedImage && <Tool label="Export Image" onPress={exportImage}>Export</Tool>}
+          <Tool label="Snap" toggled={board.snapping !== false} onPress={toggleSnap}>Snap</Tool>
+          <Tool label="Zoom out" onPress={() => handlers.current['zoom-out']()}>−</Tool>
           <Tool label="Reset zoom to 100%" onPress={() => handlers.current['zoom-reset']()}>
             {Math.round(camera.zoom * 100)}%
           </Tool>
-          <Tool label="Zoom in" variant="symbol" onPress={() => handlers.current['zoom-in']()}>+</Tool>
-          <span className="divider" />
-          <Tool label="Fit all screenshots" onPress={fit}>Fit</Tool>
-        </View>
+          <Tool label="Zoom in" onPress={() => handlers.current['zoom-in']()}>+</Tool>
+          <Tool label="Fit all images" onPress={fit}>Fit</Tool>
+        </div>
       </footer>
     </View>
   );

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="name description">
+  <title id="name">Tomato paste tube</title>
+  <desc id="description">A golden yellow Pastene tomato paste tube with illustrated tomatoes and a ribbed orange cap.</desc>
+  <defs>
+    <linearGradient id="background" x2="0%" y2="100%">
+      <stop stop-color="#FFFDF3"/>
+      <stop offset="1" stop-color="#FCECC7"/>
+    </linearGradient>
+    <linearGradient id="tube" x2="100%" y2="0%">
+      <stop stop-color="#E9B900"/>
+      <stop offset=".24" stop-color="#FFE22A"/>
+      <stop offset=".65" stop-color="#FFD40D"/>
+      <stop offset="1" stop-color="#F0C600"/>
+    </linearGradient>
+    <linearGradient id="cap" x2="100%" y2="0%">
+      <stop stop-color="#E73616"/>
+      <stop offset=".48" stop-color="#FA541F"/>
+      <stop offset="1" stop-color="#D62D10"/>
+    </linearGradient>
+    <linearGradient id="fruit" x2="0%" y2="100%">
+      <stop stop-color="#FF632F"/>
+      <stop offset="1" stop-color="#E73616"/>
+    </linearGradient>
+    <path id="tube-shape" d="M88 28Q128 25 168 28L166 45C165 53 161 63 160 75L153 198Q153 207 145 210Q128 215 111 210Q103 207 103 198L96 75C95 62 91 53 90 45Z"/>
+    <clipPath id="tube-clip"><use href="#tube-shape"/></clipPath>
+  </defs>
+
+  <rect x="14" y="14" width="228" height="228" rx="53" fill="url(#background)"/>
+  <path d="M100 38C114 35 157 35 172 38L164 80L157 201Q157 213 148 217L144 232Q130 238 116 232L112 217Q104 215 104 202L98 80Z"
+        fill="#A86828" opacity=".12"/>
+
+  <rect x="115" y="202" width="26" height="27" rx="5" fill="#E73616"/>
+  <path d="M114 216Q128 211 142 216L140 231Q128 235 116 231Z" fill="url(#cap)"/>
+  <path d="M119 220L120 230M124 219V231M129 219V231M134 219V231M139 220L138 230"
+        fill="none" stroke="#892F13" stroke-opacity=".42" stroke-width="1.25" stroke-linecap="round"/>
+
+  <use href="#tube-shape" fill="url(#tube)" stroke="#DEA900" stroke-width=".7"/>
+  <g clip-path="url(#tube-clip)">
+    <path d="M87 34Q128 30 169 34M87 37Q128 34 169 37" fill="none" stroke="#B48A00" stroke-opacity=".27" stroke-width=".8"/>
+    <path d="M97 46C106 68 108 150 114 196" fill="none" stroke="#FFF77B" stroke-opacity=".45" stroke-width="3.5"/>
+    <path d="M163 48C154 98 155 150 149 199" fill="none" stroke="#B78B00" stroke-opacity=".16" stroke-width="3.5"/>
+
+    <path d="M98 61Q102 54 110 54H147Q156 54 158 61Q157 70 147 71H110Q100 71 98 61Z" fill="#E73616"/>
+    <path d="M101 61Q103 56 110 56H147Q154 56 156 61Q154 68 147 69H110Q102 69 101 61Z"
+          fill="none" stroke="#FFE22A" stroke-width=".65"/>
+    <text x="128" y="65.5" text-anchor="middle" fill="#FFE22A" font-family="Georgia, serif" font-weight="700" font-size="12">Pastene</text>
+    <path d="M113 78H143" fill="none" stroke="#9E7211" stroke-width=".7" stroke-linecap="round"/>
+    <text x="128" y="92" text-anchor="middle" fill="#B63D18" font-family="Helvetica, sans-serif" font-weight="700" font-size="10.5" letter-spacing=".75">TOMATO</text>
+    <text x="128" y="104" text-anchor="middle" fill="#B63D18" font-family="Helvetica, sans-serif" font-weight="700" font-size="11.5" letter-spacing="1.3">PASTE</text>
+
+    <path d="M94 160C99 144 114 140 128 144C141 143 154 134 162 145L161 173C152 180 140 185 128 183C113 184 102 178 94 174Z"
+          fill="#F18F09" opacity=".4"/>
+    <path d="M119 142C124 127 136 124 146 129C159 123 172 137 167 151C163 166 149 174 135 169C123 165 114 153 119 142Z"
+          fill="url(#fruit)"/>
+    <path d="M98 155C100 140 111 134 122 138C132 132 147 140 149 151C153 167 144 180 132 181C121 186 108 180 102 172C98 167 97 160 98 155Z"
+          fill="url(#fruit)"/>
+    <path d="M106 154C108 147 112 145 119 144M137 135C144 132 149 134 153 136"
+          fill="none" stroke="#FFB063" stroke-opacity=".85" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M117 138L108 135L117 141L111 148L121 143L128 148L124 141L135 137L124 138L121 131Z
+             M141 129L132 125L141 133L148 137L145 131L155 127L146 127L145 121Z" fill="#326236"/>
+    <path d="M121 138Q126 127 137 124L146 128M136 125L133 119"
+          fill="none" stroke="#326236" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M120 179C120 185 116 189 117 193C118 198 124 194 124 190C124 186 130 182 128 178Z" fill="#E73616"/>
+    <path d="M116 202H140" fill="none" stroke="#AD7A10" stroke-opacity=".52" stroke-width="1" stroke-linecap="round"/>
+  </g>
+</svg>
