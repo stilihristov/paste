@@ -259,11 +259,16 @@ function App() {
       if (drag.current || pinch.current) return;
       const {camera} = current.current;
       const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1;
-      if (event.ctrlKey || event.metaKey) {
-        zoomTo(camera.zoom * Math.exp(-event.deltaY * units * 0.008), at(event));
+      const modifierZoom = event.ctrlKey || event.metaKey;
+      const verticalScroll = !event.shiftKey && Math.abs(event.deltaY) >= Math.abs(event.deltaX);
+      if (event.deltaY && (modifierZoom || verticalScroll)) {
+        const step = Math.max(-160, Math.min(160, event.deltaY * units));
+        const rate = modifierZoom ? 0.008 : 0.0025;
+        zoomTo(camera.zoom * Math.exp(-step * rate), at(event));
       } else {
-        const x = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
-        const y = event.shiftKey && !event.deltaX ? 0 : event.deltaY;
+        const horizontalPan = event.shiftKey && !event.deltaX;
+        const x = horizontalPan ? event.deltaY : event.deltaX;
+        const y = horizontalPan ? 0 : event.deltaY;
         changeCamera({...camera, x: camera.x - x * units, y: camera.y - y * units});
       }
     };

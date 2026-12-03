@@ -580,17 +580,34 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         let input = """
             (() => {
               const board = document.querySelector('.board');
+              const camera = () => window.pasteDeskReceive({type: 'snapshot'}).camera;
               board.dispatchEvent(new WheelEvent('wheel', {deltaX: 48, deltaY: 23, cancelable: true}));
-              return Boolean(board);
+              const panned = camera();
+              const point = {x: 130, y: 90};
+              const rect = board.getBoundingClientRect();
+              const options = {clientX: rect.left + point.x, clientY: rect.top + point.y, cancelable: true};
+              const anchor = state => ({
+                x: (point.x - state.x) / state.zoom,
+                y: (point.y - state.y) / state.zoom
+              });
+              board.dispatchEvent(new WheelEvent('wheel', {...options, deltaY: -80}));
+              const zoomed = camera();
+              board.dispatchEvent(new WheelEvent('wheel', {...options, deltaY: 80}));
+              const restored = camera();
+              const near = (a, b) => Math.abs(a - b) < 0.00001;
+              return zoomed.zoom > panned.zoom
+                && near(anchor(zoomed).x, anchor(panned).x) && near(anchor(zoomed).y, anchor(panned).y)
+                && near(restored.zoom, panned.zoom) && near(restored.x, panned.x) && near(restored.y, panned.y);
             })()
             """
-        browser.evaluateJavaScript(input) { _, error in
-            if let error { self.testFailure(error.localizedDescription); return }
+        browser.evaluateJavaScript(input) { result, error in
+            guard error == nil, result as? Bool == true
+            else { self.testFailure("plain wheel zoom did not preserve the position under the pointer"); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 do {
                     let board = try self.store.load()
                     guard board.images.count == 1, board.images[0].width == 40,
-                          board.camera.zoom == 1.25, board.camera.x < -48, board.camera.y < -23
+                          abs(board.camera.zoom - 1.25) < 0.00001, board.camera.x < -48, board.camera.y < -23
                     else { self.testFailure("paste, zoom or pan was not saved"); return }
                     self.pasteImage()
                     self.testDuplicateAndCopyID()
