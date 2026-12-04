@@ -10,9 +10,9 @@ resources="$build_app/Contents/Resources"
 mkdir -p "$resources" "$build_app/Contents/MacOS" .build/swift-cache
 cp Info.plist "$build_app/Contents/Info.plist"
 cp index.html "$resources/index.html"
-cp BoardCursor.svg "$resources/board-cursor.svg"
+cp -R cursors "$resources/cursors"
 ./node_modules/.bin/esbuild App.jsx --bundle --alias:react-native=react-native-web \
-    --target=safari16 --minify --legal-comments=linked --external:/board-cursor.svg --outfile="$resources/app.js"
+    --target=safari16 --minify --legal-comments=linked '--external:/cursors/*' --outfile="$resources/app.js"
 ./node_modules/.bin/esbuild DetectorWorker.js --bundle --target=safari16 --minify \
     --legal-comments=external --outfile="$stage/detector-worker.js"
 node wrap-worker.mjs "$stage/detector-worker.js" "$resources/detector.js"

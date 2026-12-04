@@ -170,7 +170,11 @@ private final class BoardResources: NSObject, WKURLSchemeHandler {
         case "/app.js": file = resources.appendingPathComponent("app.js"); mime = "text/javascript"
         case "/detector.js": file = resources.appendingPathComponent("detector.js"); mime = "text/javascript"
         case "/app.css": file = resources.appendingPathComponent("app.css"); mime = "text/css"
-        case "/board-cursor.svg": file = resources.appendingPathComponent("board-cursor.svg"); mime = "image/svg+xml"
+        case "/cursors/arrow.svg", "/cursors/hand.svg", "/cursors/plus.svg", "/cursors/text.svg",
+             "/cursors/horizontal.svg", "/cursors/vertical.svg",
+             "/cursors/diagonal-up.svg", "/cursors/diagonal-down.svg":
+            file = resources.appendingPathComponent("cursors", isDirectory: true).appendingPathComponent(url.lastPathComponent)
+            mime = "image/svg+xml"
         default:
             let id = url.lastPathComponent
             guard url.path == "/image/" + id, UUID(uuidString: id)?.uuidString == id else {
@@ -507,14 +511,47 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
 
     private func beginTest() {
         expectTheme(.aqua, background: "rgb(255, 255, 255)", accent: "rgb(196, 49, 23)", grid: "56, 58, 59") {
-            self.clipboard.clearContents()
-            self.clipboard.setString("A plain-text fixture", forType: .string)
-            self.pasteImage()
-            let rejected = """
-                document.querySelectorAll('.tile').length === 0 &&
-                document.querySelector('[role="status"]')?.textContent.includes('Copy an image')
-                """
-            self.expectJS(rejected, "a text-only clipboard was not rejected") { self.testImagePaste() }
+            self.testCursorAssets {
+                self.clipboard.clearContents()
+                self.clipboard.setString("A plain-text fixture", forType: .string)
+                self.pasteImage()
+                let rejected = """
+                    document.querySelectorAll('.tile').length === 0 &&
+                    document.querySelector('[role="status"]')?.textContent.includes('Copy an image')
+                    """
+                self.expectJS(rejected, "a text-only clipboard was not rejected") { self.testImagePaste() }
+            }
+        }
+    }
+
+    private func testCursorAssets(then: @escaping () -> Void) {
+        let load = """
+            const cursors = ['arrow', 'hand', 'plus', 'text', 'horizontal', 'vertical', 'diagonal-up', 'diagonal-down'];
+            const loaded = await Promise.all(cursors.map(name => new Promise(resolve => {
+              const image = new Image();
+              image.onload = () => resolve(image.naturalWidth === 24 && image.naturalHeight === 24);
+              image.onerror = () => resolve(false);
+              image.src = '/cursors/' + name + '.svg';
+            })));
+            const board = getComputedStyle(document.querySelector('.board'));
+            const missing = cursors.filter((_, index) => !loaded[index]);
+            const size = board.backgroundSize;
+            const menuCursor = getComputedStyle(document.querySelector('.date-filter')).cursor;
+            return {missing, size, menuCursor};
+            """
+        browser.callAsyncJavaScript(load, arguments: [:], in: nil, in: .page) { result in
+            guard case .success(let value) = result, let state = value as? [String: Any]
+            else { self.testFailure("could not load the tomato cursor assets: " + String(describing: result)); return }
+            let missing = state["missing"] as? [String] ?? []
+            let size = state["size"] as? String ?? ""
+            let menuCursor = state["menuCursor"] as? String ?? ""
+            guard missing.isEmpty, size.split(separator: ",").allSatisfy({
+                $0.trimmingCharacters(in: .whitespaces) == "32px 32px"
+            }), menuCursor.contains("/cursors/hand.svg") else {
+                self.testFailure("unexpected canvas cursor or grid: " + String(describing: state))
+                return
+            }
+            then()
         }
     }
 
@@ -529,7 +566,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
               const color = getComputedStyle(accent)[accent.matches('kbd') ? 'color' : 'outlineColor'];
               const style = getComputedStyle(canvas);
               return style.backgroundColor === '\(background)' && color === '\(accent)'
-                && style.backgroundImage.includes('\(grid)') && style.cursor.includes('board-cursor.svg');
+                && style.backgroundImage.includes('\(grid)') && style.cursor.includes('/cursors/plus.svg');
             })()
             """
         expectJS(script, "the board did not update to " + appearance.rawValue, then: then)
@@ -690,15 +727,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
               const snap = document.querySelector('[aria-label="Snap"]');
               if (!board || !tile || !snap) return false;
               const cursors = {
-                n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
-                ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize'
+                n: 'vertical', s: 'vertical', e: 'horizontal', w: 'horizontal',
+                ne: 'diagonal-up', sw: 'diagonal-up', nw: 'diagonal-down', se: 'diagonal-down'
               };
               for (const [direction, cursor] of Object.entries(cursors)) {
                 const zone = tile.querySelector('[data-resize="' + direction + '"]');
-                if (!zone || getComputedStyle(zone).cursor !== cursor) return false;
+                if (!zone || !getComputedStyle(zone).cursor.includes('/cursors/' + cursor + '.svg')) return false;
               }
               if (\(disableSnap)) snap.click();
-              const handle = tile.querySelector('[data-resize="\(edge)"]');
+              const handle = '\(edge)' === 'body' ? tile : tile.querySelector('[data-resize="\(edge)"]');
               const capture = board.setPointerCapture;
               board.setPointerCapture = () => {}; // Synthetic pointers have no native capture.
               const options = {pointerId: 1, bubbles: true, button: 0};

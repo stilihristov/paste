@@ -11,7 +11,12 @@
   --pressed: #dcdcdc;
   --accent: #c43117;
   --grid-line: rgb(56 58 59 / 22%);
+  --cursor-arrow: url("/cursors/arrow.svg") 5 3, default;
+  --cursor-action: url("/cursors/hand.svg") 10 3, pointer;
+  --cursor-text: url("/cursors/text.svg") 12 12, text;
+  --cursor-plus: url("/cursors/plus.svg") 12 12, crosshair;
   background: var(--canvas);
+  cursor: var(--cursor-arrow);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -31,7 +36,7 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavi
 .board {
   position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none;
   touch-action: none;
-  cursor: url("/board-cursor.svg") 12 12, crosshair;
+  cursor: var(--cursor-plus);
   background-color: var(--canvas);
   background-image: linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
     linear-gradient(var(--grid-line) 1px, transparent 1px);
@@ -74,10 +79,10 @@ footer {
 .resize-handle[data-resize="s"] { bottom: 0; transform: translateY(50%); }
 .resize-handle[data-resize="e"] { right: 0; transform: translateX(50%); }
 .resize-handle[data-resize="w"] { left: 0; transform: translateX(-50%); }
-:is([data-resize="nw"], [data-resize="se"]), .board:is(.resize-nw, .resize-se) { cursor: nwse-resize; }
-:is([data-resize="ne"], [data-resize="sw"]), .board:is(.resize-ne, .resize-sw) { cursor: nesw-resize; }
-:is([data-resize="n"], [data-resize="s"]), .board:is(.resize-n, .resize-s) { cursor: ns-resize; }
-:is([data-resize="e"], [data-resize="w"]), .board:is(.resize-e, .resize-w) { cursor: ew-resize; }
+:is([data-resize="nw"], [data-resize="se"]), .board:is(.resize-nw, .resize-se) { cursor: url("/cursors/diagonal-down.svg") 12 12, nwse-resize; }
+:is([data-resize="ne"], [data-resize="sw"]), .board:is(.resize-ne, .resize-sw) { cursor: url("/cursors/diagonal-up.svg") 12 12, nesw-resize; }
+:is([data-resize="n"], [data-resize="s"]), .board:is(.resize-n, .resize-s) { cursor: url("/cursors/vertical.svg") 12 12, ns-resize; }
+:is([data-resize="e"], [data-resize="w"]), .board:is(.resize-e, .resize-w) { cursor: url("/cursors/horizontal.svg") 12 12, ew-resize; }
 .board:is(.hand, .grabbing, [class*="resize-"]) .resize-handle { pointer-events: none; }
 .snap-guide { position: absolute; background: var(--accent); opacity: 0.6; pointer-events: none; }
 .snap-guide.vertical { width: 1px; top: 0; bottom: 0; }
@@ -93,6 +98,7 @@ footer {
   border-radius: 4px;
   font: inherit;
   user-select: text;
+  cursor: var(--cursor-text);
 }
 .image-name:focus { outline: 1px solid var(--accent); }
 .date-filter, .date-range input {
@@ -103,7 +109,7 @@ footer {
   min-height: 25px;
   font: inherit;
 }
-.date-filter { margin-right: 4px; max-width: 103px; }
+.date-filter { margin-right: 4px; max-width: 103px; cursor: var(--cursor-action); }
 .date-filter:focus-visible, .date-range input:focus-visible { outline: 1px solid var(--accent); }
 .date-range {
   display: flex;
@@ -117,5 +123,5 @@ footer {
   font-size: 12px;
 }
 .date-range label { display: flex; align-items: center; gap: 6px; }
-.date-range input { min-width: 108px; padding: 0 4px; }
+.date-range input { min-width: 108px; padding: 0 4px; cursor: var(--cursor-action); }
 .date-range [role="alert"] { color: var(--accent); }

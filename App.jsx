@@ -21,7 +21,7 @@ function Tool({label, children, onPress, toggled}) {
       aria-pressed={toggled}
       style={({hovered, pressed}) => ({
         alignItems: 'center', justifyContent: 'center', height: 27, minWidth: 27,
-        paddingHorizontal: 6, borderRadius: 4, cursor: 'pointer',
+        paddingHorizontal: 6, borderRadius: 4, cursor: 'var(--cursor-action)',
         backgroundColor: pressed ? 'var(--pressed)' : hovered ? 'var(--hover)' : 'transparent',
       })}>
       <Text style={{color: toggled ? 'var(--accent)' : 'var(--text)', fontSize: 12}}>{children}</Text>
