@@ -713,7 +713,36 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     private func testAppearanceAndResize() {
         expectTheme(.darkAqua, background: "rgb(32, 32, 32)", accent: "rgb(255, 119, 94)", grid: "248, 245, 233") {
             self.expectTheme(.aqua, background: "rgb(255, 255, 255)", accent: "rgb(196, 49, 23)", grid: "56, 58, 59") {
-                self.testResizeAndSnap()
+                self.testFreeMoveWithSnap()
+            }
+        }
+    }
+
+    private func testFreeMoveWithSnap() {
+        guard let board = try? store.load(), board.images.count == 2, board.snapping != false
+        else { testFailure("board was not ready for the Snap test"); return }
+        let start = board.images[1]
+        let x = start.x + 200 / board.camera.zoom
+        let y = start.y + 213 / board.camera.zoom
+        dragHandle("body", x: 200, y: 213) {
+            let moved = """
+                (() => {
+                  const image = window.pasteDeskReceive({type: 'snapshot'}).images[1];
+                  return Math.abs(image.x - \(x)) < 0.001 && Math.abs(image.y - \(y)) < 0.001;
+                })()
+                """
+            self.expectJS(moved, "Snap moved the image to a grid line") {
+                self.dragHandle("e", x: 17, y: 0) {
+                    let width = 40 + 17 / board.camera.zoom
+                    let resized = "Math.abs(window.pasteDeskReceive({type: 'snapshot'}).images[1].width - \(width)) < 0.001"
+                    self.expectJS(resized, "Snap resized the image to a grid line") {
+                        self.undoEdit()
+                        let undone = "window.pasteDeskReceive({type: 'snapshot'}).images[1].width === 40"
+                        self.expectJS(undone, "Undo did not restore the resized image") {
+                            self.testResizeAndSnap()
+                        }
+                    }
+                }
             }
         }
     }

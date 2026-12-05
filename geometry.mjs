@@ -1,57 +1,56 @@
-const grid = 16;
+const grid = 32;
 
-export function gridSpacing(zoom) {
-  const size = grid * zoom;
-  return size * 2 ** Math.max(0, Math.ceil(Math.log2(12 / size)));
+export function gridStep(zoom) {
+  return grid * 2 ** Math.max(0, Math.ceil(Math.log2(12 / (grid * zoom))));
 }
 
-function axisSnap(box, others, axis, zoom, direction = 0) {
+export function gridSpacing(zoom) {
+  return gridStep(zoom) * zoom;
+}
+
+function imageAlignment(box, others, axis, zoom, side = 0) {
   const size = axis === 'x' ? 'width' : 'height';
   const cross = axis === 'x' ? 'y' : 'x';
   const crossSize = axis === 'x' ? 'height' : 'width';
   const start = box[axis];
   const end = start + box[size];
   const range = 120 / zoom;
-  const anchor = direction > 0 ? end : start;
   let best;
 
-  function consider(from, to) {
-    const delta = to - from;
+  function consider(from, guide) {
+    const delta = guide - from;
     if (Math.abs(delta) <= 7 / zoom && (!best || Math.abs(delta) < Math.abs(best.delta))) {
-      best = {delta, guide: to};
+      best = {delta, guide};
     }
   }
 
   for (const other of others) {
-    if (box.id === other.id ||
+    if (other.id === box.id ||
         other[cross] > box[cross] + box[crossSize] + range ||
         other[cross] + other[crossSize] < box[cross] - range) continue;
     const edge = other[axis];
     const farEdge = edge + other[size];
-    if (direction === 0) {
+    if (side >= 0) {
       consider(end, edge);
       consider(end, farEdge);
+    }
+    if (side <= 0) {
       consider(start, edge);
       consider(start, farEdge);
-      consider(start + box[size] / 2, edge + other[size] / 2);
-    } else {
-      consider(anchor, edge);
-      consider(anchor, farEdge);
     }
+    if (!side) consider(start + box[size] / 2, edge + other[size] / 2);
   }
 
-  if (best) return best;
-  const delta = Math.round(anchor / grid) * grid - anchor;
-  if (Math.abs(delta) <= Math.min(4 / zoom, grid / 3)) return {delta};
-  return {delta: 0};
+  return best;
 }
 
 export function moveImage(image, dx, dy, others, zoom, snap) {
   const box = {...image, x: image.x + dx, y: image.y + dy};
   if (!snap) return {box};
-  const x = axisSnap(box, others, 'x', zoom);
-  const y = axisSnap(box, others, 'y', zoom);
-  return {box: {...box, x: box.x + x.delta, y: box.y + y.delta}, guides: {x: x.guide, y: y.guide}};
+  const x = imageAlignment(box, others, 'x', zoom);
+  const y = imageAlignment(box, others, 'y', zoom);
+  return {box: {...box, x: box.x + (x?.delta ?? 0), y: box.y + (y?.delta ?? 0)},
+    guides: {x: x?.guide, y: y?.guide}};
 }
 
 function anchoredBox(image, width, height, horizontal, vertical) {
@@ -69,16 +68,15 @@ function resizeSide(image, dx, dy, others, zoom, snap, horizontal, vertical) {
   const original = image[dimension];
   const min = Math.min(24, original);
   const max = Math.max(10000, original);
-  const pixels = original + direction * (horizontal ? dx : dy);
-  const length = Math.max(min, Math.min(max, pixels));
+  const length = Math.max(min, Math.min(max, original + direction * (horizontal ? dx : dy)));
   const size = value => anchoredBox(image, horizontal ? value : image.width,
     vertical ? value : image.height, horizontal, vertical);
   const box = size(length);
   if (!snap) return {box};
-
-  const edge = axisSnap(box, others, axis, zoom, direction);
-  const adjusted = length + direction * edge.delta;
-  return adjusted < min || adjusted > max ? {box} : {box: size(adjusted), guides: {[axis]: edge.guide}};
+  const edge = imageAlignment(box, others, axis, zoom, direction);
+  const adjusted = length + direction * (edge?.delta ?? 0);
+  return edge && adjusted >= min && adjusted <= max
+    ? {box: size(adjusted), guides: {[axis]: edge.guide}} : {box};
 }
 
 export function resizeImage(image, dx, dy, others, zoom, snap, edge = 'se') {
@@ -92,19 +90,17 @@ export function resizeImage(image, dx, dy, others, zoom, snap, edge = 'se') {
   const max = Math.max(1, 10000 / longest);
   const change = (horizontal * dx * width + vertical * dy * height) / (width ** 2 + height ** 2);
   const scale = Math.max(min, Math.min(max, 1 + change));
-  const scaled = factor => anchoredBox(image, width * factor, height * factor, horizontal, vertical);
-  const box = scaled(scale);
+  const size = factor => anchoredBox(image, width * factor, height * factor, horizontal, vertical);
+  const box = size(scale);
   if (!snap) return {box};
 
-  const x = axisSnap(box, others, 'x', zoom, horizontal);
-  const y = axisSnap(box, others, 'y', zoom, vertical);
+  const x = imageAlignment(box, others, 'x', zoom, horizontal);
+  const y = imageAlignment(box, others, 'y', zoom, vertical);
   const choices = [
-    {factor: scale + horizontal * x.delta / width, delta: x.delta, axis: 'x', guide: x.guide},
-    {factor: scale + vertical * y.delta / height, delta: y.delta, axis: 'y', guide: y.guide},
-  ].filter(choice => choice.factor >= min && choice.factor <= max
-    && (choice.delta !== 0 || choice.guide !== undefined));
-  choices.sort((a, b) => Number(b.guide !== undefined) - Number(a.guide !== undefined)
-    || Math.abs(a.delta) - Math.abs(b.delta));
-  const best = choices[0];
-  return best ? {box: scaled(best.factor), guides: {[best.axis]: best.guide}} : {box};
+    x && {factor: scale + horizontal * x.delta / width, axis: 'x', guide: x.guide},
+    y && {factor: scale + vertical * y.delta / height, axis: 'y', guide: y.guide},
+  ].filter(choice => choice && choice.factor >= min && choice.factor <= max);
+  choices.sort((a, b) => Math.abs(a.factor - scale) - Math.abs(b.factor - scale));
+  const nearest = choices[0];
+  return nearest ? {box: size(nearest.factor), guides: {[nearest.axis]: nearest.guide}} : {box};
 }

@@ -3,22 +3,22 @@ import assert from 'node:assert/strict';
 import {gridSpacing, moveImage, resizeImage} from './geometry.mjs';
 
 const image = {id: 'image', x: 0, y: 0, width: 40, height: 24};
+
 const neighbor = {id: 'neighbor', x: 100, y: 30, width: 40, height: 24};
 
-test('moving aligns adjacent edges and uses a screen-space tolerance', () => {
-  const close = moveImage(image, 56, 27, [image, neighbor], 1, true);
-  assert.deepEqual(close.box, {...image, x: 60, y: 30});
-  assert.deepEqual(close.guides, {x: 100, y: 54});
-
-  const zoomedIn = moveImage(image, 56, 27, [neighbor], 3, true);
-  assert.deepEqual(zoomedIn.box, {...image, x: 56, y: 27});
+test('Snap aligns nearby images without using the grid', () => {
+  const result = moveImage(image, 56, 27, [neighbor], 1, true);
+  assert.deepEqual(result.box, {...image, x: 60, y: 30});
+  assert.deepEqual(result.guides, {x: 100, y: 54});
 });
 
-test('moving uses the grid without nearby neighbors and respects Snap off', () => {
-  assert.deepEqual(moveImage(image, 14, -17, [], 1, true).box, {...image, x: 16, y: -16});
-  assert.deepEqual(moveImage(image, 14, -17, [neighbor], 1, false).box, {...image, x: 14, y: -17});
-  assert.deepEqual(moveImage(image, 56, 27, [{...neighbor, y: 500}], 1, true).box,
-    {...image, x: 56, y: 27});
+test('Snap on and off both allow free placement away from other images', () => {
+  assert.deepEqual(moveImage(image, 30, -33, [], 1, true).box, {...image, x: 30, y: -33});
+  assert.deepEqual(moveImage(image, 56, 27, [neighbor], 1, false).box, {...image, x: 56, y: 27});
+});
+
+test('a coarser visual grid does not affect positioning at low zoom', () => {
+  assert.deepEqual(moveImage(image, 130, -390, [], 0.08, true).box, {...image, x: 130, y: -390});
 });
 
 test('resizing keeps the opposite corner and aspect ratio', () => {
@@ -29,17 +29,17 @@ test('resizing keeps the opposite corner and aspect ratio', () => {
   assert.ok(Math.abs(tiny.height / tiny.width - image.height / image.width) < 1e-10);
 });
 
-test('resizing snaps the trailing edge without stretching the image', () => {
+test('a corner aligns with another image and keeps the aspect ratio', () => {
   const {box, guides} = resizeImage(image, 57, 34.2, [neighbor], 1, true);
   assert.equal(box.width, 100);
   assert.equal(box.height, 60);
   assert.deepEqual(guides, {x: 100});
 });
 
-test('resizing can snap to the grid when no image is nearby', () => {
-  const {box} = resizeImage(image, 23, 13.8, [], 1, true);
-  assert.equal(box.width, 64);
-  assert.ok(Math.abs(box.height - 38.4) < 1e-10);
+test('resizing does not snap to a grid line without a neighboring image', () => {
+  const {box} = resizeImage(image, 23, 0, [], 1, true, 'e');
+  assert.equal(box.width, 63);
+  assert.equal(box.height, 24);
 });
 
 test('all four corner zones scale proportionally around the opposite corner', () => {
@@ -70,7 +70,7 @@ test('each side resizes only its own axis and fixes the opposite edge', () => {
   }
 });
 
-test('leading edges snap without moving their fixed opposite edge', () => {
+test('leading edges align to other images without moving their fixed opposite edge', () => {
   const nearby = {id: 'neighbor', x: -40, y: 0, width: 20, height: 22};
   const {box, guides} = resizeImage(image, -17, 0, [nearby], 1, true, 'w');
   assert.deepEqual(box, {...image, x: -20, width: 60});
@@ -78,8 +78,8 @@ test('leading edges snap without moving their fixed opposite edge', () => {
 });
 
 test('grid stays square at canvas zoom and coarsens when lines would crowd', () => {
-  assert.equal(gridSpacing(1), 16);
-  assert.equal(gridSpacing(2), 32);
+  assert.equal(gridSpacing(1), 32);
+  assert.equal(gridSpacing(2), 64);
   assert.equal(gridSpacing(0.5), 16);
   assert.ok(gridSpacing(0.08) >= 12);
 });
