@@ -972,7 +972,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     private func finishTests() {
         clipboard.releaseGlobally()
         try? FileManager.default.removeItem(at: store.folder)
-        print("Verified paste-date filtering and migration, offline naming, editable filenames, theme grids, cursor directions, corner and side resizing, Control–Z, clipboard and board reload.")
+        print("Verified paste-date filtering and migration, offline naming, editable filenames, 32-point grids, pointer-centered wheel zoom, tomato cursor assets, free movement and resizing with Snap enabled, Control–Z, clipboard and board reload.")
         exit(0)
     }
 
