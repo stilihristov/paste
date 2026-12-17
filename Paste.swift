@@ -768,6 +768,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
               const color = getComputedStyle(accent)[accent.matches('kbd') ? 'color' : 'outlineColor'];
               const style = getComputedStyle(canvas);
               return style.backgroundColor === '\(background)' && color === '\(accent)'
+                && style.backgroundImage.includes('radial-gradient')
+                && style.backgroundPosition === '0px 0px'
                 && style.backgroundImage.includes('\(grid)') && style.cursor.includes('/cursors/plus.svg');
             })()
             """
@@ -1206,7 +1208,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     private func finishTests() {
         clipboard.releaseGlobally()
         try? FileManager.default.removeItem(at: store.folder)
-        print("Verified paste-date filtering and migration, offline naming, editable filenames, 32-point grids, pointer-centered wheel zoom, tomato cursor assets, free movement and resizing with Snap enabled, Control–Z, clipboard and board reload.")
+        print("Verified paste-date filtering and migration, offline naming, editable filenames, fixed 32-point dots, pointer-centered wheel zoom, tomato cursor assets, free movement and resizing with Snap enabled, Control–Z, clipboard and board reload.")
         exit(0)
     }
 

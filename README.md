@@ -10,10 +10,10 @@ Paste is a local file and screenshot board for macOS. Its interface uses React N
 - Each paste gets a UUID, including repeated pastes of the same image. Select an image to see or copy its ID.
 - For clipboard images, Paste suggests an image name from the objects it detects. Edit the name in the footer and choose **Export** or press **⌘S** to save a PNG with that name.
 - Drag inside an image to move it. Drag any corner to resize it proportionally, or drag an edge to change just its width or height. The cursor shows the resize direction.
-- **Snap** in the footer helps align nearby images as you move or resize them. The grid is a visual reference. Hold **Option** while dragging to bypass alignment.
+- **Snap** in the footer helps align nearby images as you move or resize them. Hold **Option** while dragging to bypass alignment.
 - Use the **All dates** menu to filter by the date an image was pasted, in local time. In **Custom dates**, From and Through include their whole day. Older images use the original PNG file date when it is available.
 - Drag the background, hold **Space** and drag, or scroll horizontally to pan.
-- Paste follows **System Settings → Appearance**. Its 32-point square grid uses off-white lines in dark mode and dark gray lines in light mode.
+- Paste follows **System Settings → Appearance**. Background dots stay 32 points apart and remain stationary while you pan or zoom.
 - Scroll up or down to zoom toward the pointer. You can also pinch to zoom. **⌘=** and **⌘−** also zoom. **⌘0** resets zoom and **⌘1** fits all images.
 - Select an image and press **Delete** to remove it. **Control–Z** or **⌘Z** undoes a paste, move, resize, or removal during the current session.
 

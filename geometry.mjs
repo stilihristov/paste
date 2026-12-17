@@ -1,13 +1,3 @@
-const grid = 32;
-
-export function gridStep(zoom) {
-  return grid * 2 ** Math.max(0, Math.ceil(Math.log2(12 / (grid * zoom))));
-}
-
-export function gridSpacing(zoom) {
-  return gridStep(zoom) * zoom;
-}
-
 function imageAlignment(box, others, axis, zoom, side = 0) {
   const size = axis === 'x' ? 'width' : 'height';
   const cross = axis === 'x' ? 'y' : 'x';

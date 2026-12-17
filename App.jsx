@@ -1,7 +1,7 @@
 import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Pressable, Text, View} from 'react-native';
-import {gridSpacing, moveImage, resizeImage} from './geometry.mjs';
+import {moveImage, resizeImage} from './geometry.mjs';
 import {detectName} from './detector-client.mjs';
 import {dateRange, matchesPasteDate, nextLocalMidnight} from './dates.mjs';
 import {arrangeFiles} from './imports.mjs';
@@ -465,13 +465,10 @@ function App() {
 
   const {camera, images} = board;
   const selectedImage = visibleImages.find(image => image.id === selected);
-  const grid = gridSpacing(camera.zoom);
   return (
     <View style={{flex: 1, overflow: 'hidden'}}>
       <main className={'board ' + (grabbing || (spaceHeld ? 'hand' : ''))}
         ref={viewport} tabIndex={0} aria-label="Screenshot board"
-        style={{backgroundSize: `${grid}px ${grid}px`,
-          backgroundPosition: `${camera.x % grid}px ${camera.y % grid}px`}}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
         onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}>
         <div className="world" style={{transform: 'translate(' + camera.x + 'px,' + camera.y

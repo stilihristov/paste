@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gridSpacing, moveImage, resizeImage} from './geometry.mjs';
+import {moveImage, resizeImage} from './geometry.mjs';
 
 const image = {id: 'image', x: 0, y: 0, width: 40, height: 24};
 
@@ -17,7 +17,7 @@ test('Snap on and off both allow free placement away from other images', () => {
   assert.deepEqual(moveImage(image, 56, 27, [neighbor], 1, false).box, {...image, x: 56, y: 27});
 });
 
-test('a coarser visual grid does not affect positioning at low zoom', () => {
+test('positioning stays precise at low zoom', () => {
   assert.deepEqual(moveImage(image, 130, -390, [], 0.08, true).box, {...image, x: 130, y: -390});
 });
 
@@ -75,11 +75,4 @@ test('leading edges align to other images without moving their fixed opposite ed
   const {box, guides} = resizeImage(image, -17, 0, [nearby], 1, true, 'w');
   assert.deepEqual(box, {...image, x: -20, width: 60});
   assert.deepEqual(guides, {x: -20});
-});
-
-test('grid stays square at canvas zoom and coarsens when lines would crowd', () => {
-  assert.equal(gridSpacing(1), 32);
-  assert.equal(gridSpacing(2), 64);
-  assert.equal(gridSpacing(0.5), 16);
-  assert.ok(gridSpacing(0.08) >= 12);
 });
