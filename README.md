@@ -1,10 +1,14 @@
 # Paste
 
-Paste is a local screenshot board for macOS. Its interface uses React Native Web with a small AppKit and WebKit host.
+Paste is a local file and screenshot board for macOS. Its interface uses React Native Web with a small AppKit and WebKit host.
 
 - Copy an image, switch to Paste, and press **⌘V**. To capture a region straight to the clipboard, use **Control–Shift–⌘–4**.
+- Press **Control–I**, click **Import**, or choose **File → Import Files…**. Select one or more files in Finder. Paste keeps a local copy of each original. Use **⌘Z** to undo the whole selection.
+- TIFF, JPEG, PNG, BMP, HEIC and other supported images appear as previews. PDFs show page one, and multi-frame images show the first frame. Paste requests Quick Look thumbnails for other files and shows a named file card when no preview is available.
+- For an image larger than 20 MB (20,000,000 bytes), the tomato tube squeezes while the board preview is prepared. The preview is limited to 2,560 pixels on its longest side. Other image previews are limited to 4,096 pixels. The confirmation appears once the board is saved. Reduce Motion keeps the illustration still.
+- **Export** or **⌘S** saves the original imported file in its original format. Clipboard pastes export as PNG.
 - Each paste gets a UUID, including repeated pastes of the same image. Select an image to see or copy its ID.
-- Paste suggests an image name from the objects it detects. Edit the name in the footer and choose **Export** or press **⌘S** to save a PNG with that name.
+- For clipboard images, Paste suggests an image name from the objects it detects. Edit the name in the footer and choose **Export** or press **⌘S** to save a PNG with that name.
 - Drag inside an image to move it. Drag any corner to resize it proportionally, or drag an edge to change just its width or height. The cursor shows the resize direction.
 - **Snap** in the footer helps align nearby images as you move or resize them. The grid is a visual reference. Hold **Option** while dragging to bypass alignment.
 - Use the **All dates** menu to filter by the date an image was pasted, in local time. In **Custom dates**, From and Through include their whole day. Older images use the original PNG file date when it is available.
@@ -29,6 +33,7 @@ The build produces a locally signed app for the Mac's current architecture. Run 
 
 ```sh
 npm test
+bash test-files.sh
 "build/Paste.app/Contents/MacOS/Paste" --self-test
 ```
 

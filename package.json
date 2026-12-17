@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "bash build.sh",
-    "test": "node --test dates.test.mjs geometry.test.mjs naming.test.mjs"
+    "test": "node --test dates.test.mjs geometry.test.mjs naming.test.mjs imports.test.mjs"
   },
   "dependencies": {
     "@tensorflow-models/coco-ssd": "2.2.3",

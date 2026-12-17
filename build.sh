@@ -21,7 +21,7 @@ mkdir -p "$resources/model"
 cp model/model.json model/weights.bin model/LICENSE model/NOTICE "$resources/model/"
 arch="$(uname -m)"
 swiftc -O -target "$arch-apple-macosx13.0" -module-cache-path .build/swift-cache \
-    -framework AppKit -framework WebKit -framework ImageIO -framework UniformTypeIdentifiers \
+    -framework AppKit -framework WebKit -framework ImageIO -framework UniformTypeIdentifiers -framework QuickLookThumbnailing \
     Paste.swift -o "$build_app/Contents/MacOS/Paste"
 swiftc -target "$arch-apple-macosx13.0" -module-cache-path .build/swift-cache \
     -framework AppKit AppIcon.swift -o .build/MakeAppIcon

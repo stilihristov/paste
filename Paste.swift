@@ -2,6 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 import WebKit
+import QuickLookThumbnailing
 
 private struct Camera: Codable {
     var x: Double
@@ -21,6 +22,9 @@ private struct Tile: Codable {
     let height: Double
     let name: String?
     var pastedAt: Int64?
+    // nil denotes a clipboard PNG. An empty extension is a real, extensionless file.
+    var originalExtension: String?
+    var noPreview: Bool?
 
     var isValid: Bool {
         UUID(uuidString: id)?.uuidString == id && x.isFinite && y.isFinite
@@ -44,12 +48,16 @@ private struct IncomingImage: Encodable {
     let width: Int
     let height: Int
     let pastedAt: Int64
+    var name: String?
+    var originalExtension: String?
+    var noPreview: Bool?
 }
 
 private struct BoardEvent: Encodable {
     let type: String
     var board: Board?
     var image: IncomingImage?
+    var files: [IncomingImage]?
     var message: String?
     var warning: String?
 }
@@ -67,6 +75,7 @@ private func pasteTimestamp(_ date: Date) -> Int64 {
 private final class BoardStore {
     let folder: URL
     private var images: URL { folder.appendingPathComponent("Images", isDirectory: true) }
+    private var originals: URL { folder.appendingPathComponent("Originals", isDirectory: true) }
     private var manifest: URL { folder.appendingPathComponent("board.json") }
 
     init(folder: URL) { self.folder = folder }
@@ -77,6 +86,7 @@ private final class BoardStore {
 
     func prepare() throws {
         try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: true)
     }
 
     func load() throws -> Board {
@@ -109,13 +119,17 @@ private final class BoardStore {
         let recoveryFiles = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         guard !recoveryFiles.contains(where: { $0.hasPrefix("board-recovery-") }) else { return }
         let keep = Set(board.images.map(\.id))
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: images, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
-        )) ?? []
-        for url in files {
-            let id = url.deletingPathExtension().lastPathComponent
-            if url.pathExtension == "png", UUID(uuidString: id)?.uuidString == id, !keep.contains(id) {
-                try? FileManager.default.removeItem(at: url)
+        for directory in [images, originals] {
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+            )) ?? []
+            for url in files {
+                let id = url.deletingPathExtension().lastPathComponent
+                if (directory == originals || url.pathExtension == "png"),
+                   UUID(uuidString: id)?.uuidString == id, !keep.contains(id),
+                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    try? FileManager.default.removeItem(at: url)
+                }
             }
         }
     }
@@ -141,6 +155,11 @@ private final class BoardStore {
         else { throw BoardError.unreadableImage }
 
         let id = UUID().uuidString
+        try writePreview(image, id: id)
+        return IncomingImage(id: id, width: image.width, height: image.height, pastedAt: pastedAt)
+    }
+
+    private func writePreview(_ image: CGImage, id: String) throws {
         let staging = images.appendingPathComponent(".import-" + id)
         defer { try? FileManager.default.removeItem(at: staging) }
         guard let destination = CGImageDestinationCreateWithURL(staging as CFURL, UTType.png.identifier as CFString, 1, nil)
@@ -148,7 +167,119 @@ private final class BoardStore {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw BoardError.unreadableImage }
         try FileManager.default.moveItem(at: staging, to: imageURL(id))
-        return IncomingImage(id: id, width: image.width, height: image.height, pastedAt: pastedAt)
+    }
+}
+
+private struct ImportFile {
+    let url: URL
+    let isPDF: Bool
+    let needsSqueeze: Bool
+
+    init?(_ url: URL) {
+        var url = url
+        url.removeAllCachedResourceValues()
+        guard url.isFileURL,
+              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              info.isRegularFile == true, let size = info.fileSize else { return nil }
+        self.url = url
+        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+            ?? UTType(filenameExtension: url.pathExtension)
+        isPDF = type?.conforms(to: .pdf) == true || url.pathExtension.lowercased() == "pdf"
+        if size <= 20_000_000 || isPDF {
+            needsSqueeze = false
+        } else if type?.conforms(to: .image) == true {
+            needsSqueeze = true
+        } else if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let kind = CGImageSourceGetType(source) {
+            // Covers extensionless images and Macs without type metadata.
+            needsSqueeze = kind as String != UTType.pdf.identifier
+        } else {
+            needsSqueeze = false
+        }
+    }
+}
+
+private extension BoardStore {
+    func originalURL(_ id: String, ext: String) -> URL {
+        let base = originals.appendingPathComponent(id)
+        return ext.isEmpty ? base : base.appendingPathExtension(ext)
+    }
+
+    func exportCopy(of source: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        let temp = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                              appropriateFor: destination, create: true)
+        defer { try? fm.removeItem(at: temp) }
+        let copy = temp.appendingPathComponent("export")
+        try fm.copyItem(at: source, to: copy)
+        if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: copy, options: .usingNewMetadataOnly)
+        } else {
+            try fm.moveItem(at: copy, to: destination)
+        }
+    }
+
+    func importFile(_ file: ImportFile) async throws -> IncomingImage {
+        let id = UUID().uuidString
+        let ext = file.url.pathExtension
+        let local = originalURL(id, ext: ext)
+        try FileManager.default.copyItem(at: file.url, to: local)
+        do {
+            let preview = await makePreview(local, file: file)
+            if let preview { try writePreview(preview, id: id) }
+            let stem = file.url.deletingPathExtension().lastPathComponent
+            var name = String(stem.prefix(96))
+            while name.utf16.count > 96 { name.removeLast() }
+            return IncomingImage(id: id, width: preview?.width ?? 288, height: preview?.height ?? 176,
+                                 pastedAt: pasteTimestamp(Date()), name: name,
+                                 originalExtension: ext, noPreview: preview == nil)
+        } catch {
+            try? FileManager.default.removeItem(at: local)
+            throw error
+        }
+    }
+
+    private func makePreview(_ url: URL, file: ImportFile) async -> CGImage? {
+        if file.isPDF { return firstPage(url) }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: file.needsSqueeze ? 2560 : 4096,
+            kCGImageSourceShouldCache: false
+        ]
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return image
+        }
+        // Ask macOS for other document and media previews. Never load the file in WebKit.
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 1200, height: 1200),
+                                                   scale: 1, representationTypes: .thumbnail)
+        let timeout = DispatchWorkItem { QLThumbnailGenerator.shared.cancel(request) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
+        defer { timeout.cancel() }
+        guard let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request),
+              thumbnail.type != .icon else { return nil }
+        return thumbnail.cgImage
+    }
+
+    private func firstPage(_ url: URL) -> CGImage? {
+        guard let pdf = CGPDFDocument(url as CFURL), let page = pdf.page(at: 1) else { return nil }
+        let box = page.getBoxRect(.cropBox)
+        let rotated = page.rotationAngle % 180 != 0
+        let w = rotated ? box.height : box.width, h = rotated ? box.width : box.height
+        guard w.isFinite, h.isFinite, w > 0, h > 0 else { return nil }
+        let edge: CGFloat = 2560
+        let width = max(1, Int((w / max(w, h) * edge).rounded()))
+        let height = max(1, Int((h / max(w, h) * edge).rounded()))
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(rect)
+        ctx.concatenate(page.getDrawingTransform(.cropBox, rect: rect, rotate: 0, preserveAspectRatio: true))
+        ctx.drawPDFPage(page)
+        return ctx.makeImage()
     }
 }
 
@@ -272,6 +403,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     private let importQueue = DispatchQueue(label: "local.pastedesk.import")
     private let testMode: Bool
     private var testStarted = false
+    private var importing = false
+    private var pendingFiles = Set<String>()
+    private var testSelection: [URL]?
 
     init(store: BoardStore, clipboard: NSPasteboard, testMode: Bool) {
         self.store = store
@@ -358,6 +492,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
             }
         case "paste":
             pasteImage()
+        case "import":
+            chooseFiles()
+        case "save-import":
+            guard importing, !pendingFiles.isEmpty else { return }
+            let saved = persist(body["value"], requiring: pendingFiles)
+            pendingFiles.removeAll()
+            importing = false
+            deliver(BoardEvent(type: saved ? "import-saved" : "import-failed",
+                               message: saved ? nil : "Couldn’t save the imported files. Check available disk space."))
         case "save":
             persist(body["value"])
         case "export":
@@ -373,13 +516,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         }
     }
 
-    private func persist(_ snapshot: Any?) {
-        guard saveAllowed, let fields = snapshot as? [String: Any] else { return }
+    @discardableResult
+    private func persist(_ snapshot: Any?, requiring ids: Set<String> = []) -> Bool {
+        guard saveAllowed, let fields = snapshot as? [String: Any] else { return false }
         do {
             let data = try JSONSerialization.data(withJSONObject: fields)
-            try store.save(JSONDecoder().decode(Board.self, from: data))
+            let board = try JSONDecoder().decode(Board.self, from: data)
+            guard ids.isSubset(of: Set(board.images.map(\.id))) else { throw BoardError.invalidBoard }
+            try store.save(board)
+            return true
         } catch {
-            notice("The board couldn’t be saved.")
+            if ids.isEmpty { notice("The board couldn’t be saved.") }
+            return false
         }
     }
 
@@ -391,6 +539,52 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
 
     private func notice(_ message: String) {
         deliver(BoardEvent(type: "notice", message: message))
+    }
+
+    @objc private func chooseFiles() {
+        guard loaded, !importing, window.attachedSheet == nil else { return }
+        guard saveAllowed else { notice("Local board storage is unavailable."); return }
+        if testMode {
+            if let urls = testSelection { importFiles(urls) }
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "Import Files"
+        panel.prompt = "Import"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { response in
+            if response == .OK { self.importFiles(panel.urls) }
+        }
+    }
+
+    private func importFiles(_ urls: [URL]) {
+        guard !urls.isEmpty, !importing else { return }
+        importing = true
+        let storage = store
+        Task.detached(priority: .userInitiated) { [self] in
+            let files = urls.compactMap(ImportFile.init)
+            let large = files.contains(where: \.needsSqueeze)
+            await MainActor.run {
+                self.deliver(BoardEvent(type: large ? "squeezing" : "importing"))
+            }
+            var items: [IncomingImage] = []
+            for file in files {
+                if let item = try? await storage.importFile(file) { items.append(item) }
+            }
+            let skipped = urls.count - items.count
+            let warning = skipped == 0 ? nil : "Couldn’t import \(skipped) of \(urls.count) files."
+            await MainActor.run { [items] in
+                if items.isEmpty {
+                    self.importing = false
+                    self.deliver(BoardEvent(type: "import-failed", message: "Couldn’t read or copy the selected files."))
+                } else {
+                    self.pendingFiles = Set(items.map(\.id))
+                    self.deliver(BoardEvent(type: "imported", files: items, warning: warning))
+                }
+            }
+        }
     }
 
     @objc private func pasteImage() {
@@ -429,9 +623,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     }
 
     private func exportImage(_ id: String, suggestedName: String) {
-        let source = store.imageURL(id)
+        let ext = (try? store.load())?.images.first(where: { $0.id == id })?.originalExtension
+        let source = ext.map { store.originalURL(id, ext: $0) } ?? store.imageURL(id)
         guard FileManager.default.fileExists(atPath: source.path) else {
-            notice("The selected image is unavailable.")
+            notice("The selected file is unavailable.")
             return
         }
         let invalid = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:"))
@@ -439,13 +634,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         let base = String(safe.prefix(90))
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = base.isEmpty ? "image.png"
-            : (base.lowercased().hasSuffix(".png") ? base : base + ".png")
+        let suffix = ext ?? "png"
+        if !suffix.isEmpty, let type = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [type] }
+        let stem = base.isEmpty ? (ext == nil ? "image" : "file") : base
+        panel.nameFieldStringValue = suffix.isEmpty || stem.lowercased().hasSuffix("." + suffix.lowercased())
+            ? stem : stem + "." + suffix
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            do { try Data(contentsOf: source, options: .mappedIfSafe).write(to: url, options: .atomic) }
-            catch { self.notice("Couldn’t export the image.") }
+            self.importQueue.async {
+                do { try self.store.exportCopy(of: source, to: url) }
+                catch { DispatchQueue.main.async { self.notice("Couldn’t export the file.") } }
+            }
         }
     }
 
@@ -479,11 +678,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         app.addItem(.separator())
         add(app, "Quit Paste", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
         let file = submenu("File")
-        add(file, "Export Image…", #selector(exportSelectedImage), "s", target: self)
+        let picker = file.addItem(withTitle: "Import Files…", action: #selector(chooseFiles), keyEquivalent: "i")
+        picker.keyEquivalentModifierMask = .control
+        picker.target = self
+        add(file, "Export…", #selector(exportSelectedImage), "s", target: self)
         let edit = submenu("Edit")
         add(edit, "Undo", #selector(undoEdit), "z", target: self)
         add(edit, "Paste Image", #selector(pasteImage), "v", target: self)
-        add(edit, "Remove Image", #selector(removeImage), "", target: self)
+        add(edit, "Remove Item", #selector(removeImage), "", target: self)
         let view = submenu("View")
         add(view, "Zoom In", #selector(zoomIn), "=", target: self)
         add(view, "Zoom Out", #selector(zoomOut), "-", target: self)
@@ -876,7 +1078,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
                 """
             self.browser.evaluateJavaScript(restored) { value, _ in
                 guard value as? Bool == true else { self.testReopen(attempts - 1); return }
-                self.testDateFilters { self.testOptionalPhotoFixtures() }
+                self.testDateFilters { self.testFinderImport { self.testOptionalPhotoFixtures() } }
             }
         }
     }
@@ -932,6 +1134,38 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         }
     }
 
+    private func testFinderImport(then: @escaping () -> Void) {
+        do {
+            let item = try store.load().images[0]
+            let input = store.folder.appendingPathComponent("large.png")
+            try FileManager.default.copyItem(at: store.imageURL(item.id), to: input)
+            let handle = try FileHandle(forWritingTo: input)
+            try handle.truncate(atOffset: 20_000_001)
+            try handle.close()
+            testSelection = [input, store.imageURL(item.id)]
+            defer { testSelection = nil }
+            guard let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
+                                                   timestamp: 0, windowNumber: 0, context: nil,
+                                                   characters: "\t", charactersIgnoringModifiers: "i",
+                                                   isARepeat: false, keyCode: 34),
+                  NSApp.mainMenu?.performKeyEquivalent(with: shortcut) == true else {
+                testFailure("Control–I did not reach the importer")
+                return
+            }
+            expectJS("!!document.querySelector('.squeeze.working .tube')", "missing squeeze animation") {
+                let success = """
+                    document.querySelectorAll('.tile').length === 4 &&
+                    document.querySelector('.squeeze.success')?.textContent.includes('successfully squeezed :)') &&
+                    document.querySelector('.tile.selected img')?.naturalWidth === 40
+                    """
+                self.expectJS(success, "missing multi-file import or success popup", attempts: 100) {
+                    self.undoEdit()
+                    self.expectJS("document.querySelectorAll('.tile').length === 2", "batch undo failed", then: then)
+                }
+            }
+        } catch { testFailure(error.localizedDescription) }
+    }
+
     private func testOptionalPhotoFixtures() {
         let args = CommandLine.arguments
         if let flag = args.firstIndex(of: "--vision-fixtures"), args.indices.contains(flag + 1) {
@@ -984,6 +1218,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     }
 }
 
+#if FILE_TESTS
+try await runFileTests()
+#else
 let testMode = CommandLine.arguments.contains("--self-test")
 let folder = testMode
     ? FileManager.default.temporaryDirectory.appendingPathComponent("paste-desk-test-" + UUID().uuidString)
@@ -995,3 +1232,4 @@ private let delegate = AppDelegate(store: BoardStore(folder: folder),
 app.setActivationPolicy(testMode ? .prohibited : .regular)
 app.delegate = delegate
 app.run()
+#endif

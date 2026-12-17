@@ -4,6 +4,8 @@ import {Pressable, Text, View} from 'react-native';
 import {gridSpacing, moveImage, resizeImage} from './geometry.mjs';
 import {detectName} from './detector-client.mjs';
 import {dateRange, matchesPasteDate, nextLocalMidnight} from './dates.mjs';
+import {arrangeFiles} from './imports.mjs';
+import {Squeeze} from './Squeeze.jsx';
 import './style.css';
 
 const defaultBoard = {camera: {x: 0, y: 0, zoom: 1}, images: [], snapping: true};
@@ -32,11 +34,24 @@ function Tool({label, children, onPress, toggled}) {
 const Tiles = memo(function Tiles({images, selected, select}) {
   return images.map(image => (
     <div key={image.id} data-image-id={image.id} tabIndex={0} role="button"
-      aria-label="Select screenshot" aria-pressed={selected === image.id}
+      aria-label={image.name ? 'Select ' + image.name : 'Select screenshot'} aria-pressed={selected === image.id}
       onFocus={() => select(image.id)}
       className={selected === image.id ? 'tile selected' : 'tile'}
       style={{left: image.x, top: image.y, width: image.width, height: image.height}}>
-      <img src={'/image/' + image.id} alt="" draggable="false" decoding="async" loading={selected === image.id ? 'eager' : 'lazy'} />
+      {image.noPreview ? (
+        <svg className="file-card" viewBox="0 0 288 176" aria-hidden="true">
+          <path fill="var(--bar)" stroke="var(--line)" d="M1 1H287V175H1Z" />
+          <path fill="var(--canvas)" stroke="var(--muted)" strokeWidth="2" d="M120 32H153L168 47V94H120Z" />
+          <path fill="var(--line)" stroke="var(--muted)" strokeWidth="2" d="M153 32V47H168" />
+          <rect x="109" y="58" width="70" height="25" rx="4" fill="var(--accent)" />
+          <text x="144" y="75" textAnchor="middle" fill="var(--canvas)" fontWeight="bold" fontSize="13">
+            {(image.originalExtension || 'file').slice(0, 7).toUpperCase()}
+          </text>
+          <foreignObject x="16" y="116" width="256" height="40">
+            <div className="file-title">{image.name || 'Untitled'}</div>
+          </foreignObject>
+        </svg>
+      ) : <img src={'/image/' + image.id} alt="" draggable="false" decoding="async" loading={selected === image.id ? 'eager' : 'lazy'} />}
       {resizeEdges.map(edge => <span key={edge} className="resize-handle" data-resize={edge}
         aria-hidden="true" />)}
     </div>
@@ -60,6 +75,9 @@ function App() {
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [guides, setGuides] = useState(null);
   const [notice, setNotice] = useState('');
+  const [upload, setUpload] = useState(null);
+  const uploadTimer = useRef(null);
+  const batch = useRef(null);
   const [pendingNames, setPendingNames] = useState(() => new Set());
   const viewport = useRef(null);
   const current = useRef(defaultBoard);
@@ -189,6 +207,41 @@ function App() {
     });
   }
 
+  function startImport(large) {
+    clearTimeout(uploadTimer.current);
+    batch.current = {large, start: performance.now()};
+    setUpload(large ? 'squeezing' : 'importing');
+  }
+
+  function addFiles(files, warning) {
+    const board = current.current;
+    const additions = arrangeFiles(files, board.camera, viewport.current);
+    const ids = additions.map(file => file.id);
+    batch.current.warning = warning;
+    update({...board, images: [...board.images, ...additions]});
+    remember({type: 'import', ids});
+    if (matchesPasteDate(files[0], range)) {
+      setSelected(ids.at(-1));
+      viewport.current.focus({preventScroll: true});
+    } else {
+      show('Files imported outside the selected dates.');
+    }
+    clearTimeout(saveTimer.current);
+    send('save-import', current.current);
+  }
+
+  function finishImport(error) {
+    const {large, start, warning} = batch.current;
+    const issue = error || warning;
+    batch.current = null;
+    // Leave time for one full squeeze even when the file is fast to decode.
+    const delay = large && !issue ? Math.max(0, 1550 - (performance.now() - start)) : 0;
+    uploadTimer.current = setTimeout(() => {
+      setUpload(issue ? {issue} : large ? 'squeezed' : 'done');
+      uploadTimer.current = setTimeout(() => setUpload(null), issue ? 4500 : large ? 2900 : 1550);
+    }, delay);
+  }
+
   function removeImage() {
     const {images} = current.current;
     const index = images.findIndex(image => image.id === selected);
@@ -198,7 +251,7 @@ function App() {
     setSelected(null);
     viewport.current.focus({preventScroll: true});
     save();
-    show('Image removed · ⌘Z to undo');
+    show('Item removed · ⌘Z to undo');
   }
 
   function undoEdit() {
@@ -208,6 +261,12 @@ function App() {
     const {images} = current.current;
     let next;
     switch (edit.type) {
+      case 'import': {
+        const ids = new Set(edit.ids);
+        next = images.filter(item => !ids.has(item.id));
+        setSelected(id => ids.has(id) ? null : id);
+        break;
+      }
       case 'paste':
         next = images.filter(image => image.id !== edit.id);
         setSelected(id => id === edit.id ? null : id);
@@ -236,6 +295,11 @@ function App() {
       viewport.current.focus({preventScroll: true});
       if (warning) show(warning);
     },
+    importing() { startImport(false); },
+    squeezing() { startImport(true); },
+    imported({files, warning}) { addFiles(files, warning); },
+    'import-saved'() { finishImport(); },
+    'import-failed'({message}) { finishImport(message); },
     pasted({image}) { addImage(image); },
     notice({message}) { show(message); },
     'zoom-in'() { zoomTo(current.current.camera.zoom * 1.25); },
@@ -293,11 +357,17 @@ function App() {
       delete window.pasteDeskReceive;
       clearTimeout(saveTimer.current);
       clearTimeout(noticeTimer.current);
+      clearTimeout(uploadTimer.current);
     };
   }, []);
 
   useEffect(() => {
     const down = event => {
+      if (ready && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.code === 'KeyI') {
+        event.preventDefault();
+        if (!event.repeat) send('import');
+        return;
+      }
       if (!ready || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
         event.preventDefault();
@@ -412,10 +482,11 @@ function App() {
         {guides?.y !== undefined && <div className="snap-guide horizontal" style={{top: camera.y + guides.y * camera.zoom}} />}
         {ready && visibleImages.length === 0 && (
           <div className="empty">
-            {range === null ? <>Press <kbd>⌘V</kbd> to paste an image</>
+            {range === null ? <>Press <kbd>⌘V</kbd> to paste or <kbd>⌃I</kbd> to import files</>
               : range === undefined ? 'Choose a valid date range' : 'No images in this date range'}
           </div>
         )}
+        {upload && <Squeeze state={upload} />}
       </main>
       {dateMode === 'custom' && (
         <div className="date-range">
@@ -429,11 +500,12 @@ function App() {
       <footer>
         <div className="image-info">
           {selectedImage && <>
-            <input className="image-name" aria-label="Image filename" maxLength={96}
+            <input className="image-name" aria-label="Filename" maxLength={96}
               value={selectedImage.name ?? ''}
               placeholder={pendingNames.has(selectedImage.id) ? 'Naming…' : 'image'}
               onChange={event => renameImage(selectedImage.id, event.target.value)}
               onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur(); }} />
+            {selectedImage.originalExtension && <span className="file-ext">.{selectedImage.originalExtension}</span>}
             <code className="image-id" title={selected}>{selected}</code>
             <Tool label="Copy image UUID" onPress={() => send('copy-id', selected)}>{notice === 'ID copied' ? 'Copied' : 'Copy ID'}</Tool>
           </>}
@@ -441,6 +513,7 @@ function App() {
           {selected && notice && <span className={notice === 'ID copied' ? 'sr-only' : 'notice'} role="status">{notice}</span>}
         </div>
         <div className="zoom">
+          <Tool label="Import files (Control-I)" onPress={() => send('import')}>Import</Tool>
           <select className="date-filter" aria-label="Filter by paste date" value={dateMode}
             onChange={event => { setClock(Date.now()); setDateMode(event.target.value); setNotice(''); }}>
             <option value="all">All dates</option>
@@ -450,7 +523,7 @@ function App() {
             <option value="month">This month</option>
             <option value="custom">Custom dates</option>
           </select>
-          {selectedImage && <Tool label="Export Image" onPress={exportImage}>Export</Tool>}
+          {selectedImage && <Tool label="Export selected file" onPress={exportImage}>Export</Tool>}
           <Tool label="Snap" toggled={board.snapping !== false} onPress={toggleSnap}>Snap</Tool>
           <Tool label="Zoom out" onPress={() => handlers.current['zoom-out']()}>−</Tool>
           <Tool label="Reset zoom to 100%" onPress={() => handlers.current['zoom-reset']()}>
