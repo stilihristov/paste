@@ -51,3 +51,12 @@ For a storage change, include a failure case and verify that the files remain in
 Describe the user-visible change, how you tested it and anything still unverified. Link a related issue if one exists. Review the staged diff for personal files, generated apps, signing material and local databases. Include the source and tests needed to reproduce the change.
 
 If you change the bundled model, review the [model notice](model/NOTICE) and [license](model/LICENSE) and document the source of the new weights.
+
+## Continuous integration
+
+Pull requests targeting `main` and pushes to `main` run two checks in parallel.
+
+- **JavaScript tests** runs `npm test` on Linux with Node.js 22.
+- **macOS tests and installer** runs the native file tests, builds the app once through `npm run installer`, mounts the DMG read-only and checks the Applications shortcut and app signature. It runs the packaged app's isolated self-test before ejecting the image.
+
+CI uses read-only repository access. It does not publish the disk image or use distribution credentials. Dependabot checks npm packages and workflow actions weekly.
