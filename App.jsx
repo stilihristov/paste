@@ -6,6 +6,7 @@ import {detectName} from './detector-client.mjs';
 import {dateRange, matchesPasteDate, nextLocalMidnight} from './dates.mjs';
 import {arrangeFiles} from './imports.mjs';
 import {Squeeze} from './Squeeze.jsx';
+import {applyEdit} from './history.mjs';
 import './style.css';
 
 const defaultBoard = {camera: {x: 0, y: 0, zoom: 1}, images: [], snapping: true};
@@ -60,6 +61,7 @@ const Tiles = memo(function Tiles({images, selected, select}) {
 
 function App() {
   const [board, setBoard] = useState(defaultBoard);
+  const [storageError, setStorageError] = useState(null);
   const [ready, setReady] = useState(false);
   const [selected, setSelected] = useState(null);
   const [dateMode, setDateMode] = useState('all');
@@ -85,7 +87,11 @@ function App() {
   const pinch = useRef(null);
   const saveTimer = useRef(null);
   const noticeTimer = useRef(null);
-  const history = useRef([]);
+  const history = useRef({undo: [], redo: []});
+
+  function snapshot() {
+    return {...current.current, edits: JSON.stringify(history.current)};
+  }
   const focusIsOnControl = () => document.activeElement?.getAttribute('role') === 'button'
     && !document.activeElement?.hasAttribute('data-image-id');
 
@@ -96,7 +102,7 @@ function App() {
 
   function save() {
     clearTimeout(saveTimer.current);
-    send('save', current.current);
+    send('save', snapshot());
   }
 
   function scheduleSave() {
@@ -129,7 +135,7 @@ function App() {
   }
 
   function remember(edit) {
-    history.current = [...history.current.slice(-49), edit];
+    history.current = {undo: [...history.current.undo.slice(-49), edit], redo: []};
   }
 
   function show(message) {
@@ -185,7 +191,7 @@ function App() {
       y += step;
     }
     update({...current.current, images: [...images, {...image, width, height, x, y}]});
-    remember({type: 'paste', id: image.id});
+    remember({type: 'remove', ids: [image.id]});
     if (matchesPasteDate(image, range)) {
       setSelected(image.id);
       viewport.current.focus({preventScroll: true});
@@ -221,7 +227,7 @@ function App() {
     const ids = additions.map(file => file.id);
     batch.current.warning = warning;
     update({...board, images: [...board.images, ...additions]});
-    remember({type: 'import', ids});
+    remember({type: 'remove', ids});
     if (matchesPasteDate(files[0], range)) {
       setSelected(ids.at(-1));
       viewport.current.focus({preventScroll: true});
@@ -229,7 +235,7 @@ function App() {
       show('Files imported outside the selected dates.');
     }
     clearTimeout(saveTimer.current);
-    send('save-import', current.current);
+    send('save-import', snapshot());
   }
 
   function finishImport(error) {
@@ -248,7 +254,7 @@ function App() {
     const {images} = current.current;
     const index = images.findIndex(image => image.id === selected);
     if (index < 0) return;
-    remember({type: 'remove', image: images[index], index});
+    remember({type: 'restore', entries: [{image: images[index], index}]});
     update({...current.current, images: images.filter(image => image.id !== selected)});
     setSelected(null);
     viewport.current.focus({preventScroll: true});
@@ -256,46 +262,45 @@ function App() {
     show('Item removed · ⌘Z to undo');
   }
 
-  function undoEdit() {
+  function replay(from, to) {
     if (drag.current) return;
-    const edit = history.current.pop();
+    const edit = history.current[from].pop();
     if (!edit) return;
-    const {images} = current.current;
-    let next;
-    switch (edit.type) {
-      case 'import': {
-        const ids = new Set(edit.ids);
-        next = images.filter(item => !ids.has(item.id));
-        setSelected(id => ids.has(id) ? null : id);
-        break;
-      }
-      case 'paste':
-        next = images.filter(image => image.id !== edit.id);
-        setSelected(id => id === edit.id ? null : id);
-        break;
-      case 'remove':
-        next = images.slice();
-        next.splice(edit.index, 0, edit.image);
-        if (matchesPasteDate(edit.image, range)) setSelected(edit.image.id);
-        break;
-      case 'geometry':
-        next = images.map(image => image.id === edit.id ? {...image, ...edit.geometry} : image);
-        break;
-      default:
-        return;
-    }
+    const {next, inverse} = applyEdit(current.current.images, edit);
+    history.current[to].push(inverse);
     update({...current.current, images: next});
+    const restored = edit.entries?.at(-1)?.image;
+    if (restored && matchesPasteDate(restored, range)) setSelected(restored.id);
+    else setSelected(id => next.some(item => item.id === id) ? id : null);
     save();
-    show('Edit undone');
+    show(from === 'undo' ? 'Edit undone' : 'Edit redone');
   }
 
   const handlers = useRef({});
   handlers.current = {
-    loaded({board: saved, warning}) {
+    loaded({board: {edits, ...saved}, warning}) {
+      try {
+        const previous = edits && JSON.parse(edits);
+        if (Array.isArray(previous?.undo) && Array.isArray(previous?.redo)) history.current = previous;
+      } catch {
+        show('The saved edit history could not be read.');
+      }
       update(saved);
       setReady(true);
       viewport.current.focus({preventScroll: true});
       if (warning) show(warning);
+    },
+    'storage-error'({message}) { setStorageError(message); },
+    'restore-items'({board: {images}}) {
+      const currentIds = new Set(current.current.images.map(item => item.id));
+      const removed = images.filter(item => !currentIds.has(item.id));
+      if (!removed.length) return;
+      history.current = {undo: [], redo: []};
+      remember({type: 'remove', ids: removed.map(item => item.id)});
+      update({...current.current, images: [...current.current.images, ...removed]});
+      setDateMode('all');
+      save();
+      show('Items restored');
     },
     importing() { startImport(false); },
     squeezing() { startImport(true); },
@@ -307,8 +312,8 @@ function App() {
     'zoom-in'() { zoomTo(current.current.camera.zoom * 1.25); },
     'zoom-out'() { zoomTo(current.current.camera.zoom / 1.25); },
     'zoom-reset'() { zoomTo(1); },
-    fit, undo: undoEdit, 'remove-image': removeImage, 'export-image': exportImage,
-    snapshot() { return current.current; },
+    fit, undo: () => replay('undo', 'redo'), redo: () => replay('redo', 'undo'), 'remove-image': removeImage, 'export-image': exportImage,
+    snapshot,
   };
 
   useEffect(() => {
@@ -479,6 +484,7 @@ function App() {
         </div>
         {guides?.x !== undefined && <div className="snap-guide vertical" style={{left: camera.x + guides.x * camera.zoom}} />}
         {guides?.y !== undefined && <div className="snap-guide horizontal" style={{top: camera.y + guides.y * camera.zoom}} />}
+        {storageError && <div role="alert" className="empty">{storageError}</div>}
         {ready && visibleImages.length === 0 && (
           <div className="empty">
             {range === null ? <>Press <kbd>⌘V</kbd> to paste or <kbd>⌃I</kbd> to import files</>

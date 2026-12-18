@@ -6,6 +6,7 @@ private func runFileTests() async throws {
     try storage.prepare()
     defer { try? fm.removeItem(at: root) }
     precondition(ImportFile(root) == nil)
+    try verifySQLiteMigration(in: root.appendingPathComponent("migration"))
     var board = Board()
 
     func verify(_ url: URL, dimensions: (Int, Int)?, large: Bool = false) async throws {
@@ -71,10 +72,100 @@ private func runFileTests() async throws {
     try storage.save(board)
     let reloaded = try storage.load()
     precondition(reloaded.images.map(\.originalExtension) == board.images.map(\.originalExtension))
-    storage.pruneUnusedImages(keeping: reloaded)
     let originals = reloaded.images.map { storage.originalURL($0.id, ext: $0.originalExtension!) }
     precondition(originals.allSatisfy { fm.fileExists(atPath: $0.path) })
-    storage.pruneUnusedImages(keeping: Board())
-    precondition(originals.allSatisfy { !fm.fileExists(atPath: $0.path) })
-    print("Verified original export, board reload and cleanup.")
+    try storage.save(Board())
+    precondition(originals.allSatisfy { fm.fileExists(atPath: $0.path) })
+    print("Verified original export, board reload and soft deletion.")
+}
+
+private func verifySQLiteMigration(in folder: URL) throws {
+    let fm = FileManager.default
+    let store = BoardStore(folder: folder)
+    let manifest = folder.appendingPathComponent("board.json")
+    let database = folder.appendingPathComponent("paste.sqlite")
+    let backups = folder.appendingPathComponent("Backups")
+    let first = Tile(id: UUID().uuidString, x: -40.5, y: 1.5, width: 30, height: 50,
+                     name: "Clipboard 🌱", pastedAt: nil)
+    let second = Tile(id: UUID().uuidString, x: 8, y: 9, width: 120, height: 70,
+                      name: "Extensionless", pastedAt: 123, originalExtension: "", noPreview: true)
+    var legacy = Board(camera: Camera(x: 11, y: -13, zoom: 0.75), images: [first, second], snapping: false)
+    let preview = store.imageURL(first.id)
+    let original = store.originalURL(second.id, ext: "")
+    let bytes = Data("disposable fixture".utf8)
+    for file in [preview, original] {
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: file)
+    }
+    func expectFailure(_ action: () throws -> Void) {
+        do { try action(); fatalError("Expected storage failure") } catch { }
+    }
+    func require(_ condition: @autoclosure () throws -> Bool) throws {
+        let ok = try condition()
+        precondition(ok)
+    }
+    func intact() throws {
+        for file in [preview, original] { try require(Data(contentsOf: file) == bytes) }
+    }
+    // Previously the first case pruned both of these files.
+    expectFailure { try store.prepare() }
+    try intact()
+    try bytes.write(to: manifest)
+    expectFailure { try store.prepare() }
+    try intact()
+    precondition(!fm.fileExists(atPath: database.path))
+    let json = try JSONEncoder().encode(legacy)
+    try json.write(to: manifest)
+    try fm.removeItem(at: original)
+    expectFailure { try store.prepare() }
+    precondition(!fm.fileExists(atPath: database.path))
+    try bytes.write(to: original)
+    try store.prepare()
+    legacy.images[0].pastedAt = store.originalPasteDate(for: first.id)
+    try require(store.load() == legacy)
+    try require(Data(contentsOf: manifest) == json)
+    let copies = try fm.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)
+    precondition(copies.contains { (try? Data(contentsOf: $0)) == json })
+
+    var changed = legacy
+    changed.images.reverse()
+    changed.camera.zoom = 2
+    changed.edits = #"{"undo":[],"redo":[]}"#
+    let other = BoardStore(folder: folder)
+    try other.prepare()
+    try store.save(changed)
+    expectFailure { try other.save(legacy) }
+    let reopened = BoardStore(folder: folder)
+    try reopened.prepare()
+    try require(reopened.load() == changed)
+    let db = try SQLite(database)
+    try db.execute("""
+        CREATE TRIGGER fail_save BEFORE UPDATE ON items
+        BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;
+        """)
+    expectFailure { try reopened.save(legacy) }
+    try require(reopened.load() == changed)
+    try db.execute("DROP TRIGGER fail_save")
+    try reopened.save(Board())
+    try intact()
+    try require(reopened.load() == Board())
+    try require(reopened.removedItems() == changed.images)
+    try reopened.save(changed)
+    try require(reopened.load() == changed)
+    try require(reopened.removedItems().isEmpty)
+    let saved = backups.appendingPathComponent("previous.sqlite")
+    let snapshot = try Data(contentsOf: saved)
+    try fm.removeItem(at: database)
+    expectFailure { try BoardStore(folder: folder).prepare() }
+    expectFailure { try reopened.save(Board()) }
+    precondition(!fm.fileExists(atPath: database.path))
+    try bytes.write(to: database)
+    expectFailure { try BoardStore(folder: folder).prepare() }
+    try require(Data(contentsOf: saved) == snapshot)
+    try intact()
+    try snapshot.write(to: database, options: .atomic)
+    let recovered = BoardStore(folder: folder)
+    try recovered.prepare()
+    try require(recovered.load() == changed)
+    print("Verified legacy migration, missing files, corruption, stale writers, rollback and backup restore.")
 }

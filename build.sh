@@ -20,9 +20,10 @@ cp "$stage/detector-worker.js.LEGAL.txt" "$resources/detector.js.LEGAL.txt"
 mkdir -p "$resources/model"
 cp model/model.json model/weights.bin model/LICENSE model/NOTICE "$resources/model/"
 arch="$(uname -m)"
+cp Paste.swift "$stage/main.swift"
 swiftc -O -target "$arch-apple-macosx13.0" -module-cache-path .build/swift-cache \
     -framework AppKit -framework WebKit -framework ImageIO -framework UniformTypeIdentifiers -framework QuickLookThumbnailing \
-    Paste.swift -o "$build_app/Contents/MacOS/Paste"
+    SQLite.swift "$stage/main.swift" -o "$build_app/Contents/MacOS/Paste"
 swiftc -target "$arch-apple-macosx13.0" -module-cache-path .build/swift-cache \
     -framework AppKit AppIcon.swift -o .build/MakeAppIcon
 .build/MakeAppIcon PasteIcon.svg "$resources/AppIcon.icns"
