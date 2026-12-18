@@ -3,6 +3,7 @@
 Paste is a local file and screenshot board for macOS. Its interface uses React Native Web with a small AppKit and WebKit host.
 
 - Copy an image, switch to Paste, and press **⌘V**. To capture a region straight to the clipboard, use **Control–Shift–⌘–4**.
+- Drag files from Finder onto the board to place them around the drop point. Undo the batch with **⌘Z**.
 - Press **Control–I**, click **Import**, or choose **File → Import Files…**. Select one or more files in Finder. Paste keeps a local copy of each original. Use **⌘Z** to undo the whole selection.
 - TIFF, JPEG, PNG, BMP, HEIC and other supported images appear as previews. PDFs show page one, and multi-frame images show the first frame. Paste requests Quick Look thumbnails for other files and shows a named file card when no preview is available.
 - For an image larger than 20 MB (20,000,000 bytes), the tomato tube squeezes while the board preview is prepared. The preview is limited to 2,560 pixels on its longest side. Other image previews are limited to 4,096 pixels. The confirmation appears once the board is saved. Reduce Motion keeps the illustration still.

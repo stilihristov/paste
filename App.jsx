@@ -213,9 +213,11 @@ function App() {
     setUpload(large ? 'squeezing' : 'importing');
   }
 
-  function addFiles(files, warning) {
+  function addFiles(files, warning, drop) {
     const board = current.current;
-    const additions = arrangeFiles(files, board.camera, viewport.current);
+    const rect = viewport.current.getBoundingClientRect();
+    const point = drop && {x: drop.x - rect.left, y: drop.y - rect.top};
+    const additions = arrangeFiles(files, board.camera, viewport.current, point);
     const ids = additions.map(file => file.id);
     batch.current.warning = warning;
     update({...board, images: [...board.images, ...additions]});
@@ -297,7 +299,7 @@ function App() {
     },
     importing() { startImport(false); },
     squeezing() { startImport(true); },
-    imported({files, warning}) { addFiles(files, warning); },
+    imported({files, warning, drop}) { addFiles(files, warning, drop); },
     'import-saved'() { finishImport(); },
     'import-failed'({message}) { finishImport(message); },
     pasted({image}) { addImage(image); },

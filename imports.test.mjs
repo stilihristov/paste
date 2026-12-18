@@ -25,3 +25,13 @@ for (const n of [1, 2, 5, 24]) {
     }
   });
 }
+
+test('drop coordinates follow the pointer across pan and zoom', () => {
+  for (const zoom of [0.08, 1, 8]) {
+    const camera = {x: 42, y: -70, zoom};
+    const [item] = arrangeFiles([{width: 80, height: 60}], camera,
+      {clientWidth: 900, clientHeight: 600}, {x: 0, y: 140});
+    assert.equal((item.x + item.width / 2) * zoom + camera.x, 0);
+    assert.equal((item.y + item.height / 2) * zoom + camera.y, 140);
+  }
+});
