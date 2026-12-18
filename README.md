@@ -4,6 +4,8 @@ A local board for screenshots, images and files on **macOS 13+**. Drop reference
 
 ![Paste walkthrough showing Form.png dropped between two posters, resized from a corner, aligned with Snap, then filtered by date](docs/paste.gif)
 
+[Build from source](#build-from-source) · [Mac installer](#mac-installer) · [Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
+
 ## Try it with three references
 
 1. **Collect.** Drag files from Finder onto the board. To add a screenshot, press **⌃⇧⌘4**, select a region, then press **⌘V** in Paste.
@@ -94,3 +96,7 @@ this board app. Board data stays in Application Support.
 The local build is ad hoc signed and the disk image is unsigned. Gatekeeper
 may block downloaded copies. Public distribution requires Developer ID
 signing and notarization.
+
+## Feedback and security
+
+[Report a bug or suggest a feature](https://github.com/stilihristov/paste/issues/new/choose). For a security or privacy concern, follow the [private reporting guide](SECURITY.md). Use sample files in public discussions.

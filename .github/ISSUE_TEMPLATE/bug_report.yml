@@ -1,0 +1,34 @@
+name: Bug report
+description: Describe a reproducible problem with the board or installer.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use sample files and remove personal paths. For a suspected security issue or sensitive data loss, follow the [private reporting guide](https://github.com/stilihristov/paste/blob/main/SECURITY.md).
+  - type: input
+    id: environment
+    attributes:
+      label: Paste version, macOS version and Mac processor
+      placeholder: Paste 1.8.0, macOS 15, Apple Silicon
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the file type, approximate size and input device if relevant. Avoid testing on your only copy of a board.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include any error message after removing private details.
+    validations:
+      required: true
