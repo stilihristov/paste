@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import WebKit
 import QuickLookThumbnailing
 
-private struct Camera: Codable {
+private struct Camera: Codable, Equatable {
     var x: Double
     var y: Double
     var zoom: Double
@@ -14,7 +14,7 @@ private struct Camera: Codable {
     }
 }
 
-private struct Tile: Codable {
+private struct Tile: Codable, Equatable {
     let id: String
     let x: Double
     let y: Double
@@ -27,15 +27,17 @@ private struct Tile: Codable {
     var noPreview: Bool?
 
     var isValid: Bool {
-        UUID(uuidString: id)?.uuidString == id && x.isFinite && y.isFinite
+        (originalExtension?.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:\0")) == nil)
+            && UUID(uuidString: id)?.uuidString == id && x.isFinite && y.isFinite
             && width.isFinite && height.isFinite && width > 0 && height > 0 && (name?.utf16.count ?? 0) <= 96
     }
 }
 
-private struct Board: Codable {
+private struct Board: Codable, Equatable {
     var camera = Camera(x: 0, y: 0, zoom: 1)
     var images: [Tile] = []
     var snapping: Bool?
+    var edits: String?
 
     var isValid: Bool {
         camera.isValid && images.allSatisfy(\.isValid)
@@ -79,6 +81,11 @@ private final class BoardStore {
     private var originals: URL { folder.appendingPathComponent("Originals", isDirectory: true) }
     private var manifest: URL { folder.appendingPathComponent("board.json") }
 
+    private var database: URL { folder.appendingPathComponent("paste.sqlite") }
+    private var backups: URL { folder.appendingPathComponent("Backups", isDirectory: true) }
+    private let fm = FileManager.default
+    private var revision: Int64 = 0
+
     init(folder: URL) { self.folder = folder }
 
     func imageURL(_ id: String) -> URL {
@@ -86,23 +93,95 @@ private final class BoardStore {
     }
 
     func prepare() throws {
-        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: true)
+        for directory in [images, originals, backups] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        if !fm.fileExists(atPath: database.path) {
+            try migrate()
+        }
+        let db = try SQLite(database)
+        let check = try db.statement("PRAGMA quick_check")
+        guard try check.next(), check.string(0) == "ok", try !check.next(),
+              try !db.statement("PRAGMA foreign_key_check").next() else { throw BoardError.invalidBoard }
+        let (_, version) = try read(db)
+        revision = version
+        // Previous Paste versions skip destructive pruning when a recovery file exists.
+        let marker = folder.appendingPathComponent("board-recovery-sqlite.json")
+        if !fm.fileExists(atPath: marker.path) {
+            try Data(#"{"storage":"paste.sqlite"}"#.utf8).write(to: marker, options: .withoutOverwriting)
+        }
+        // Keep the last known readable launch snapshot. Never overwrite it on a failed open.
+        let temporary = backups.appendingPathComponent(UUID().uuidString + ".sqlite")
+        defer { try? fm.removeItem(at: temporary) }
+        try db.statement("VACUUM INTO ?").run(temporary.path)
+        let previous = backups.appendingPathComponent("previous.sqlite")
+        if fm.fileExists(atPath: previous.path) {
+            _ = try fm.replaceItemAt(previous, withItemAt: temporary)
+        } else {
+            try fm.moveItem(at: temporary, to: previous)
+        }
     }
 
-    func load() throws -> Board {
-        guard FileManager.default.fileExists(atPath: manifest.path) else { return Board() }
-        var board = try JSONDecoder().decode(Board.self, from: Data(contentsOf: manifest))
-        guard board.isValid else { throw BoardError.invalidBoard }
-        var migrated = false
-        for index in board.images.indices where board.images[index].pastedAt == nil {
-            if let date = originalPasteDate(for: board.images[index].id) {
-                board.images[index].pastedAt = date
-                migrated = true
+    private func migrate() throws {
+        // Never replay stale JSON over a lost database.
+        let entries = try fm.contentsOfDirectory(atPath: folder.path)
+        guard !entries.contains("board-recovery-sqlite.json"),
+              !fm.fileExists(atPath: backups.appendingPathComponent("previous.sqlite").path)
+        else { throw BoardError.invalidBoard }
+        var board = Board()
+        if entries.contains("board.json") {
+            let data = try Data(contentsOf: manifest)
+            let backup = backups.appendingPathComponent("board-" + UUID().uuidString + ".json")
+            try data.write(to: backup, options: .withoutOverwriting)
+            board = try JSONDecoder().decode(Board.self, from: data)
+            guard board.isValid else { throw BoardError.invalidBoard }
+            fillDates(&board)
+            for item in board.images {
+                if item.noPreview != true { try verifyFile(imageURL(item.id)) }
+                if let ext = item.originalExtension { try verifyFile(originalURL(item.id, ext: ext)) }
+            }
+        } else {
+            guard !entries.contains(where: { $0.hasPrefix("board-recovery-") }) else { throw BoardError.invalidBoard }
+            for directory in [images, originals] {
+                let files = try fm.contentsOfDirectory(atPath: directory.path)
+                guard files.allSatisfy({ $0 == ".DS_Store" }) else { throw BoardError.invalidBoard }
             }
         }
-        if migrated { try? save(board) }
-        return board
+
+        let staging = folder.appendingPathComponent(".migration-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: staging) }
+        do {
+            let db = try SQLite(staging, create: true)
+            try db.transaction {
+                try db.execute("""
+                    PRAGMA user_version=1;
+                    CREATE TABLE boards(id INTEGER PRIMARY KEY CHECK(id=1), x REAL NOT NULL, y REAL NOT NULL,
+                        zoom REAL NOT NULL, snapping INTEGER, revision INTEGER NOT NULL);
+                    CREATE TABLE assets(id TEXT PRIMARY KEY NOT NULL, name TEXT, pasted_at INTEGER,
+                        extension TEXT, no_preview INTEGER);
+                    CREATE INDEX asset_dates ON assets(pasted_at);
+                    CREATE TABLE items(board INTEGER NOT NULL REFERENCES boards, asset TEXT NOT NULL REFERENCES assets,
+                        position INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL,
+                        height REAL NOT NULL, PRIMARY KEY(board,asset));
+                    CREATE TABLE trash(asset TEXT PRIMARY KEY REFERENCES assets, removed_at INTEGER NOT NULL);
+                    CREATE TABLE history(board INTEGER PRIMARY KEY REFERENCES boards, edits TEXT NOT NULL);
+                    """)
+                try write(board, to: db, version: 1)
+                guard try read(db).0 == board else { throw BoardError.invalidBoard }
+            }
+        }
+        try fm.moveItem(at: staging, to: database)
+    }
+
+    private func verifyFile(_ url: URL) throws {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { throw BoardError.invalidBoard }
+    }
+
+    private func fillDates(_ board: inout Board) {
+        for i in board.images.indices where board.images[i].pastedAt == nil {
+            board.images[i].pastedAt = originalPasteDate(for: board.images[i].id)
+        }
     }
 
     func originalPasteDate(for id: String) -> Int64? {
@@ -110,34 +189,91 @@ private final class BoardStore {
         return (dates?.creationDate ?? dates?.contentModificationDate).map(pasteTimestamp)
     }
 
-    func recoverManifest() throws {
-        guard FileManager.default.fileExists(atPath: manifest.path) else { return }
-        let backup = folder.appendingPathComponent("board-recovery-" + UUID().uuidString + ".json")
-        try FileManager.default.moveItem(at: manifest, to: backup)
-    }
-
-    func pruneUnusedImages(keeping board: Board) {
-        let recoveryFiles = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        guard !recoveryFiles.contains(where: { $0.hasPrefix("board-recovery-") }) else { return }
-        let keep = Set(board.images.map(\.id))
-        for directory in [images, originals] {
-            let files = (try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
-            )) ?? []
-            for url in files {
-                let id = url.deletingPathExtension().lastPathComponent
-                if (directory == originals || url.pathExtension == "png"),
-                   UUID(uuidString: id)?.uuidString == id, !keep.contains(id),
-                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
+    private func read(_ db: SQLite, trash: Bool = false) throws -> (Board, Int64) {
+        let schema = try db.statement("PRAGMA user_version")
+        guard try schema.next(), schema.integer(0) == 1 else { throw BoardError.invalidBoard }
+        let row = try db.statement("SELECT x,y,zoom,snapping,revision FROM boards WHERE id=1")
+        guard try row.next(), let version = row.integer(4), version > 0 else { throw BoardError.invalidBoard }
+        var board = Board(camera: Camera(x: row.number(0), y: row.number(1), zoom: row.number(2)),
+                          snapping: row.flag(3))
+        let items = try db.statement("""
+            SELECT asset,x,y,width,height,name,pasted_at,extension,no_preview
+            FROM items JOIN assets ON assets.id=items.asset LEFT JOIN trash USING(asset)
+            WHERE board=1 AND removed_at IS \(trash ? "NOT" : "") NULL ORDER BY position, asset
+            """)
+        while try items.next() {
+            board.images.append(Tile(id: items.string(0) ?? "", x: items.number(1), y: items.number(2),
+                                     width: items.number(3), height: items.number(4), name: items.string(5),
+                                     pastedAt: items.integer(6), originalExtension: items.string(7), noPreview: items.flag(8)))
         }
+        let edits = try db.statement("SELECT edits FROM history WHERE board=1")
+        if try edits.next() { board.edits = edits.string(0) }
+        guard board.isValid else { throw BoardError.invalidBoard }
+        return (board, version)
     }
 
-    func save(_ board: Board) throws {
-        guard board.isValid else { throw BoardError.invalidBoard }
-        try JSONEncoder().encode(board).write(to: manifest, options: .atomic)
+    func load() throws -> Board {
+        let db = try SQLite(database)
+        let (board, version) = try read(db)
+        guard version == revision else { throw BoardError.invalidBoard }
+        return board
+    }
+
+    func removedItems() throws -> [Tile] {
+        let (board, version) = try read(SQLite(database), trash: true)
+        guard version == revision else { throw BoardError.invalidBoard }
+        return board.images
+    }
+
+    func save(_ snapshot: Board) throws {
+        guard snapshot.isValid, revision > 0, revision < Int64.max else { throw BoardError.invalidBoard }
+        var board = snapshot
+        fillDates(&board)
+        let db = try SQLite(database)
+        try db.transaction {
+            let current = try db.statement("SELECT revision FROM boards WHERE id=1")
+            guard try current.next(), current.integer(0) == revision else { throw BoardError.invalidBoard }
+            try write(board, to: db, version: revision + 1)
+        }
+        revision += 1
+    }
+
+    private func write(_ board: Board, to db: SQLite, version: Int64) throws {
+        let camera = board.camera
+        try db.statement("""
+            INSERT INTO boards VALUES(1,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET x=excluded.x,y=excluded.y,zoom=excluded.zoom,
+                snapping=excluded.snapping,revision=excluded.revision
+            """).run(camera.x, camera.y, camera.zoom, board.snapping, version)
+        try db.execute("CREATE TEMP TABLE visible(asset TEXT PRIMARY KEY)")
+        let visible = try db.statement("INSERT INTO visible VALUES(?)")
+        let asset = try db.statement("""
+            INSERT INTO assets VALUES(?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name,pasted_at=excluded.pasted_at
+            WHERE name IS NOT excluded.name OR pasted_at IS NOT excluded.pasted_at
+            """)
+        let item = try db.statement("""
+            INSERT INTO items VALUES(1,?,?,?,?,?,?)
+            ON CONFLICT(board,asset) DO UPDATE SET position=excluded.position,x=excluded.x,
+              y=excluded.y,width=excluded.width,height=excluded.height
+            WHERE (position,x,y,width,height) IS NOT
+                  (excluded.position,excluded.x,excluded.y,excluded.width,excluded.height)
+            """)
+        for (index, tile) in board.images.enumerated() {
+            try visible.run(tile.id)
+            try asset.run(tile.id, tile.name, tile.pastedAt, tile.originalExtension, tile.noPreview)
+            try item.run(tile.id, index, tile.x, tile.y, tile.width, tile.height)
+        }
+        try db.execute("""
+            INSERT OR IGNORE INTO trash SELECT asset, strftime('%s','now') FROM items
+              WHERE board=1 AND asset NOT IN visible;
+            DELETE FROM trash WHERE asset IN visible;
+            """)
+        if let edits = board.edits {
+            try db.statement("INSERT OR REPLACE INTO history VALUES(1,?)").run(edits)
+        } else {
+            try db.execute("DELETE FROM history")
+        }
     }
 
     func importImage(_ source: CGImageSource, pastedAt: Int64) throws -> IncomingImage {
@@ -451,7 +587,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         do { try store.prepare() }
         catch {
             saveAllowed = false
-            startupWarning = "Paste couldn’t open its local storage."
+            startupWarning = "Storage unavailable. Saving disabled. Check Paste Desk and its Backups folder."
         }
 
         let configuration = WKWebViewConfiguration()
@@ -515,19 +651,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
             if saveAllowed {
                 do {
                     board = try store.load()
-                    store.pruneUnusedImages(keeping: board)
                 } catch {
-                    do {
-                        try store.recoverManifest()
-                        startupWarning = "The previous board file was moved to a recovery copy."
-                    } catch {
-                        startupWarning = "Paste couldn’t read the saved board."
-                        saveAllowed = false
-                    }
+                    startupWarning = "Couldn’t read paste.sqlite. Saving is disabled. Your files are unchanged."
+                    saveAllowed = false
                 }
             }
             loaded = true
-            deliver(BoardEvent(type: "loaded", board: board, warning: startupWarning))
+            if saveAllowed {
+                deliver(BoardEvent(type: "loaded", board: board))
+            } else {
+                deliver(BoardEvent(type: "storage-error", message: startupWarning))
+            }
             if testMode && !testStarted {
                 testStarted = true
                 beginTest()
@@ -692,6 +826,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
 
     @objc private func exportSelectedImage() { deliver(BoardEvent(type: "export-image")) }
     @objc private func removeImage() { deliver(BoardEvent(type: "remove-image")) }
+    @objc private func restoreRemoved() {
+        guard loaded, saveAllowed, !importing, window.attachedSheet == nil else { return }
+        do {
+            let removed = try store.removedItems()
+            guard !removed.isEmpty else { notice("No removed items."); return }
+            let alert = NSAlert()
+            alert.messageText = "Restore \(removed.count) removed item(s)?"
+            alert.informativeText = "This includes undone imports. Restoring starts a new undo history."
+            alert.addButton(withTitle: "Restore")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn {
+                    self.deliver(BoardEvent(type: "restore-items", board: Board(images: removed)))
+                }
+            }
+        } catch { notice("Couldn’t load removed items.") }
+    }
+
+    @objc private func redoEdit() { deliver(BoardEvent(type: "redo")) }
     @objc private func undoEdit() { deliver(BoardEvent(type: "undo")) }
     @objc private func zoomIn() { deliver(BoardEvent(type: "zoom-in")) }
     @objc private func zoomOut() { deliver(BoardEvent(type: "zoom-out")) }
@@ -726,8 +879,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         add(file, "Export…", #selector(exportSelectedImage), "s", target: self)
         let edit = submenu("Edit")
         add(edit, "Undo", #selector(undoEdit), "z", target: self)
+        let redo = edit.addItem(withTitle: "Redo", action: #selector(redoEdit), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        redo.target = self
         add(edit, "Paste Image", #selector(pasteImage), "v", target: self)
         add(edit, "Remove Item", #selector(removeImage), "", target: self)
+        add(edit, "Restore Removed Items…", #selector(restoreRemoved), "", target: self)
         let view = submenu("View")
         add(view, "Zoom In", #selector(zoomIn), "=", target: self)
         add(view, "Zoom Out", #selector(zoomOut), "-", target: self)
@@ -1122,7 +1279,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
                 """
             self.browser.evaluateJavaScript(restored) { value, _ in
                 guard value as? Bool == true else { self.testReopen(attempts - 1); return }
-                self.testDateFilters { self.testFinderImport { self.testOptionalPhotoFixtures() } }
+                self.redoEdit()
+                self.expectJS("document.querySelectorAll('.tile').length === 1", "Redo lost after reload") {
+                    self.undoEdit()
+                    self.expectJS("document.querySelectorAll('.tile').length === 2", "Undo after reload failed") {
+                        self.testDateFilters { self.testFinderImport { self.testOptionalPhotoFixtures() } }
+                    }
+                }
             }
         }
     }
@@ -1270,7 +1433,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     private func finishTests() {
         clipboard.releaseGlobally()
         try? FileManager.default.removeItem(at: store.folder)
-        print("Verified paste-date filtering and migration, offline naming, editable filenames, fixed 32-point dots, pointer-centered wheel zoom, tomato cursor assets, free movement and resizing with Snap enabled, Control–Z, clipboard and board reload.")
+        print("Verified paste-date filtering and migration, offline naming, editable filenames, fixed 32-point dots, pointer-centered wheel zoom, tomato cursor assets, free movement and resizing with Snap enabled, SQLite reload, clipboard and persistent undo/redo.")
         exit(0)
     }
 

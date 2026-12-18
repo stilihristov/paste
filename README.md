@@ -39,12 +39,24 @@ Paste follows **System Settings → Appearance** on your Mac. Choose **Light** o
 | Zoom | Scroll vertically, pinch, **⌘=** or **⌘−** |
 | Reset zoom / fit all | **⌘0** / **⌘1** |
 | Remove selected item | **Delete** |
-| Undo a paste, import, move, resize or removal | **⌘Z** or **⌃Z** during the current session |
+| Undo a paste, import, move, resize or removal | **⌘Z** or **⌃Z** |
+| Redo | **⇧⌘Z** |
+| Bring back removed items | **Edit → Restore Removed Items…** |
 | Export selected item | **⌘S** |
 
 ## Local storage and privacy
 
-Paste saves the board, previews and imported originals in `~/Library/Application Support/Paste Desk`. Allow space for the full files even when their previews are small. Removing an item from the board can leave copies on disk until the next load. Recovery files can delay cleanup further.
+Paste 1.8 stores the board in `~/Library/Application Support/Paste Desk`. The SQLite database (`paste.sqlite`) holds positions, stacking order, names, dates, view settings and the last 50 undoable edits. Undo and redo survive reopening the app. Previews and full originals stay in `Images` and `Originals`.
+
+**Delete removes an item from the board and keeps its files on disk.** Restore Removed Items brings back all removed items, including undone imports, and starts a new undo history. Paste does not automatically purge them. Allow space for the full files.
+
+### Upgrading and recovering a board
+
+Quit earlier versions before upgrading. Back up the entire Paste Desk folder, including its images. On first launch Paste copies the legacy `board.json` into `Backups`, checks each referenced file and verifies that the board survives a SQLite round trip before switching over. The original JSON stays in place. Earlier versions cannot see SQLite edits, so avoid alternating versions.
+
+Each successful startup saves a metadata snapshot in `Backups/previous.sqlite`. It only covers the board as it was at startup. Keep your own backups of the entire folder.
+
+If storage cannot open, Paste disables saving and leaves existing files in place. Quit Paste and duplicate the entire folder before attempting recovery. For a lost or damaged database, move the damaged `paste.sqlite` and any associated journal, WAL and SHM files aside together. Copy `Backups/previous.sqlite` to `paste.sqlite` in the Paste Desk folder and reopen Paste. If migration failed because a file was missing, restore the missing file from backup and retry.
 
 Paste suggests editable names for clipboard images and exports them as PNGs. Clipboard image naming uses the bundled COCO-SSD Lite model. The worker starts on paste and stops after 30 seconds of inactivity.
 
