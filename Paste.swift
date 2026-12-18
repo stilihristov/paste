@@ -60,6 +60,7 @@ private struct BoardEvent: Encodable {
     var files: [IncomingImage]?
     var message: String?
     var warning: String?
+    var drop: [String: Double]?
 }
 
 private enum BoardError: Error {
@@ -392,11 +393,44 @@ private final class VisionAssets: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
+private final class BoardWebView: WKWebView {
+    var canImport: () -> Bool = { false }
+    var onDrop: (([URL], NSPoint) -> Void)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard canImport(), sender.draggingSourceOperationMask.contains(.copy),
+              sender.draggingPasteboard.availableType(from: [.fileURL]) != nil else { return [] }
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        draggingEntered(sender) == .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard prepareForDragOperation(sender) else { return false }
+        let point = convert(sender.draggingLocation, from: nil)
+        return acceptFiles(sender.draggingPasteboard, at: NSPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
+    }
+
+    func acceptFiles(_ pasteboard: NSPasteboard, at point: NSPoint) -> Bool {
+        guard canImport(), let onDrop,
+              let urls = pasteboard.readObjects(forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty else { return false }
+        onDrop(urls, point)
+        return true
+    }
+}
+
 private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     private let store: BoardStore
     private let clipboard: NSPasteboard
     private var window: NSWindow!
-    private var browser: WKWebView!
+    private var browser: BoardWebView!
     private var saveAllowed = true
     private var loaded = false
     private var startupWarning: String?
@@ -426,7 +460,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         configuration.userContentController.add(self, name: "board")
         configuration.userContentController.addScriptMessageHandler(VisionAssets(store: store),
                                                                       contentWorld: .page, name: "vision")
-        browser = WKWebView(frame: .zero, configuration: configuration)
+        browser = BoardWebView(frame: .zero, configuration: configuration)
+        browser.registerForDraggedTypes([.fileURL])
+        browser.canImport = { [weak self] in
+            guard let self else { return false }
+            return self.loaded && self.saveAllowed && !self.importing && self.window.attachedSheet == nil
+        }
+        browser.onDrop = { [weak self] urls, point in
+            self?.importFiles(urls, drop: ["x": point.x, "y": point.y])
+        }
         browser.navigationDelegate = self
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
@@ -559,7 +601,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         }
     }
 
-    private func importFiles(_ urls: [URL]) {
+    private func importFiles(_ urls: [URL], drop: [String: Double]? = nil) {
         guard !urls.isEmpty, !importing else { return }
         importing = true
         let storage = store
@@ -581,7 +623,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
                     self.deliver(BoardEvent(type: "import-failed", message: "Couldn’t read or copy the selected files."))
                 } else {
                     self.pendingFiles = Set(items.map(\.id))
-                    self.deliver(BoardEvent(type: "imported", files: items, warning: warning))
+                    self.deliver(BoardEvent(type: "imported", files: items, warning: warning, drop: drop))
                 }
             }
         }
@@ -1162,7 +1204,27 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
                     """
                 self.expectJS(success, "missing multi-file import or success popup", attempts: 100) {
                     self.undoEdit()
-                    self.expectJS("document.querySelectorAll('.tile').length === 2", "batch undo failed", then: then)
+                    self.expectJS("document.querySelectorAll('.tile').length === 2", "batch undo failed") {
+                        let pasteboard = NSPasteboard.withUniqueName()
+                        defer { pasteboard.releaseGlobally() }
+                        guard pasteboard.writeObjects([self.store.imageURL(item.id) as NSURL]),
+                              self.browser.acceptFiles(pasteboard, at: NSPoint(x: 220, y: 180)) else {
+                            self.testFailure("File drop rejected")
+                            return
+                        }
+                        let placed = """
+                            (() => {
+                              const tile = document.querySelector('.tile.selected')?.getBoundingClientRect();
+                              return document.querySelectorAll('.tile').length === 3 && tile &&
+                                Math.abs(tile.x + tile.width / 2 - 220) < 2 &&
+                                Math.abs(tile.y + tile.height / 2 - 180) < 2;
+                            })()
+                            """
+                        self.expectJS(placed, "Dropped file misplaced") {
+                            self.undoEdit()
+                            self.expectJS("document.querySelectorAll('.tile').length === 2", "Drop undo failed", then: then)
+                        }
+                    }
                 }
             }
         } catch { testFailure(error.localizedDescription) }
