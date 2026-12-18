@@ -1,24 +1,40 @@
 # Paste
 
-Paste is a local file and screenshot board for macOS. Its interface uses React Native Web with a small AppKit and WebKit host.
+A local board for screenshots, images and files on **macOS 13+**. Drop references side by side, try a few layouts and export the original when you need it. Everything works offline.
 
-- Copy an image, switch to Paste, and press **⌘V**. To capture a region straight to the clipboard, use **Control–Shift–⌘–4**.
-- Drag files from Finder onto the board to place them around the drop point. Undo the batch with **⌘Z**.
-- Press **Control–I**, click **Import**, or choose **File → Import Files…**. Select one or more files in Finder. Paste keeps a local copy of each original. Use **⌘Z** to undo the whole selection.
-- TIFF, JPEG, PNG, BMP, HEIC and other supported images appear as previews. PDFs show page one, and multi-frame images show the first frame. Paste requests Quick Look thumbnails for other files and shows a named file card when no preview is available.
-- For an image larger than 20 MB (20,000,000 bytes), the tomato tube squeezes while the board preview is prepared. The preview is limited to 2,560 pixels on its longest side. Other image previews are limited to 4,096 pixels. The confirmation appears once the board is saved. Reduce Motion keeps the illustration still.
-- **Export** or **⌘S** saves the original imported file in its original format. Clipboard pastes export as PNG.
-- Each paste gets a UUID, including repeated pastes of the same image. Select an image to see or copy its ID.
-- For clipboard images, Paste suggests an image name from the objects it detects. Edit the name in the footer and choose **Export** or press **⌘S** to save a PNG with that name.
-- Drag inside an image to move it. Drag any corner to resize it proportionally, or drag an edge to change just its width or height. The cursor shows the resize direction.
-- **Snap** in the footer helps align nearby images as you move or resize them. Hold **Option** while dragging to bypass alignment.
-- Use the **All dates** menu to filter by the date an image was pasted, in local time. In **Custom dates**, From and Through include their whole day. Older images use the original PNG file date when it is available.
-- Drag the background, hold **Space** and drag, or scroll horizontally to pan.
-- Paste follows **System Settings → Appearance**. Background dots stay 32 points apart and remain stationary while you pan or zoom.
-- Scroll up or down to zoom toward the pointer. You can also pinch to zoom. **⌘=** and **⌘−** also zoom. **⌘0** resets zoom and **⌘1** fits all images.
-- Select an image and press **Delete** to remove it. **Control–Z** or **⌘Z** undoes a paste, move, resize, or removal during the current session.
+![Paste walkthrough showing Form.png dropped between two posters, resized from a corner, aligned with Snap, then filtered by date](docs/paste.gif)
 
-The board is saved locally and works offline. The bundled COCO-SSD Lite detector runs on-device in a worker that starts on paste and stops after 30 seconds of inactivity. Paste uses the existing `~/Library/Application Support/Paste Desk` folder so boards from the earlier build reopen in Paste.
+## Try it with three references
+
+1. **Collect.** Drag files from Finder onto the board. To add a screenshot, press **⌃⇧⌘4**, select a region, then press **⌘V** in Paste.
+2. **Compare.** Drag a corner to resize proportionally. Drag an edge to change just the width or height. Only the board layout changes.
+3. **Arrange.** Drag a print beside another. **Snap** helps line up their edges. Hold **Option** to place it freely.
+4. **Find today's work.** Choose **All dates → Today** to hide older references. Choose **All dates** again to restore the full layout. Custom ranges include both dates and use the local time you added each item.
+
+## Why keep a board?
+
+- **Keep the original.** Paste stores a local copy of each imported file. A PDF shows its first page on the board, but **⌘S** exports the entire PDF. Files without a preview get a named card.
+- **Give screenshots useful names.** An on-device model suggests names for clipboard images. Edit the name in the footer and export a PNG. Each item also has a unique ID you can copy.
+- **Stay oriented.** Zoom toward the pointer while the background dots stay still. Paste follows your Mac's light or dark appearance.
+- **Keep large images manageable.** Above 20 MB, Paste shows the Squeeze animation while preparing a preview up to 2,560 pixels on its longest side. Other imported image previews go up to 4,096 pixels. Reduce Motion keeps the illustration still.
+
+## Board controls
+
+| Action | Shortcut or gesture |
+| --- | --- |
+| Import one or more files | **⌃I** or **Import** |
+| Pan | Drag the background, hold **Space** and drag, or scroll horizontally |
+| Zoom | Scroll vertically, pinch, **⌘=** or **⌘−** |
+| Reset zoom / fit all | **⌘0** / **⌘1** |
+| Remove selected item | **Delete** |
+| Undo a paste, import, move, resize or removal | **⌘Z** or **⌃Z** during the current session |
+| Export selected item | **⌘S** |
+
+## Local storage and privacy
+
+Paste saves the board, previews and imported originals in `~/Library/Application Support/Paste Desk`. Allow space for the full files even when their previews are small. Removing an item from the board can leave copies on disk until the next load. Recovery files can delay cleanup further.
+
+Clipboard image naming uses the bundled COCO-SSD Lite model. The worker starts on paste and stops after 30 seconds of inactivity.
 
 ## Build from source
 
@@ -30,7 +46,7 @@ npm run build
 open "build/Paste.app"
 ```
 
-The build produces a locally signed app for the Mac's current architecture. Run the geometry and naming unit tests and the app integration test with:
+The build produces a locally signed app for the Mac's current architecture. The app uses React Native Web inside an AppKit and WebKit host. Run the JavaScript, file handling and app integration tests with the following commands.
 
 ```sh
 npm test
