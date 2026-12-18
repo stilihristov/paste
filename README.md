@@ -9,14 +9,26 @@ A local board for screenshots, images and files on **macOS 13+**. Drop reference
 1. **Collect.** Drag files from Finder onto the board. To add a screenshot, press **⌃⇧⌘4**, select a region, then press **⌘V** in Paste.
 2. **Compare.** Drag a corner to resize proportionally. Drag an edge to change just the width or height. Only the board layout changes.
 3. **Arrange.** Drag a print beside another. **Snap** helps line up their edges. Hold **Option** to place it freely.
-4. **Find today's work.** Choose **All dates → Today** to hide older references. Choose **All dates** again to restore the full layout. Custom ranges include both dates and use the local time you added each item.
 
-## Why keep a board?
+## Drop a 30 MB image
 
-- **Keep the original.** Paste stores a local copy of each imported file. A PDF shows its first page on the board, but **⌘S** exports the entire PDF. Files without a preview get a named card.
-- **Give screenshots useful names.** An on-device model suggests names for clipboard images. Edit the name in the footer and export a PNG. Each item also has a unique ID you can copy.
-- **Stay oriented.** Zoom toward the pointer while the background dots stay still. Paste follows your Mac's light or dark appearance.
-- **Keep large images manageable.** Above 20 MB, Paste shows the Squeeze animation while preparing a preview up to 2,560 pixels on its longest side. Other imported image previews go up to 4,096 pixels. Reduce Motion keeps the illustration still.
+Find the file in Finder and drag it onto the board. For images over 20 MB, the tube squeezes while Paste prepares a smaller preview. The yellow confirmation appears after the board is saved. Turn on Reduce Motion in macOS for a still illustration.
+
+![Selecting Paste-30MB.png in Downloads, dropping it onto the board and watching the Squeeze animation finish](docs/squeeze.gif)
+
+Paste keeps the full original. Press **⌘S** to export it, even if you resized the preview. The same applies to PDFs, where the board shows just the first page.
+
+## Find yesterday’s references
+
+Open **All dates** and choose **Today**, **Yesterday** or **Last 7 days**. Paste uses the day you added each item. **Custom dates** includes both end dates. Return to **All dates** to see everything in its original position.
+
+![Switching between today's Echo poster, yesterday's Alpine poster and all three prints from the last seven days](docs/dates.gif)
+
+## Light and dark
+
+Paste follows **System Settings → Appearance** on your Mac. Choose **Light** or **Dark** to switch, or **Auto** to follow the time of day. The comparison below plays automatically.
+
+![A sliding divider reveals the same three posters on light and dark boards](docs/theme.gif)
 
 ## Board controls
 
@@ -34,7 +46,7 @@ A local board for screenshots, images and files on **macOS 13+**. Drop reference
 
 Paste saves the board, previews and imported originals in `~/Library/Application Support/Paste Desk`. Allow space for the full files even when their previews are small. Removing an item from the board can leave copies on disk until the next load. Recovery files can delay cleanup further.
 
-Clipboard image naming uses the bundled COCO-SSD Lite model. The worker starts on paste and stops after 30 seconds of inactivity.
+Paste suggests editable names for clipboard images and exports them as PNGs. Clipboard image naming uses the bundled COCO-SSD Lite model. The worker starts on paste and stops after 30 seconds of inactivity.
 
 ## Build from source
 
