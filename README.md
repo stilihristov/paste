@@ -40,3 +40,16 @@ bash test-files.sh
 The integration test uses a private clipboard, temporary board storage, and its own window appearance settings.
 
 To verify real object detection, pass `--vision-fixtures /path/to/fixtures` alongside `--self-test`. The folder should contain `phone.jpg` and `book.jpg` showing one prominent object each.
+
+## Mac installer
+
+After `npm ci`, run `npm run installer` on macOS. This builds a fresh app for
+the current CPU and verifies a compressed disk image in `build/`.
+
+Open the DMG, drag Paste onto Applications, then eject the disk image.
+Quit Paste before upgrading. Only replace an existing Paste.app if it is
+this board app. Board data stays in Application Support.
+
+The local build is ad hoc signed and the disk image is unsigned. Gatekeeper
+may block downloaded copies. Public distribution requires Developer ID
+signing and notarization.
